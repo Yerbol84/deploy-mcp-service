@@ -34,6 +34,9 @@ services:
     <<: *iqd
     container_name: iqd-executor
     command: ["executor"]
+    # У executor'а нет HTTP-порта (IQD-ARCH-002): healthcheck образа (wget /healthz) к нему не применим.
+    healthcheck:
+      disable: true
     # docker.sock на хосте root:root 0660 — исполнителю нужна группа root (он и так привилегированный
     # компонент: docker.sock, ledger, секреты; интернета не видит — IQD-ARCH-002).
     group_add: ["0"]
