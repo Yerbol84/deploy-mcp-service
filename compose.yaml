@@ -46,7 +46,8 @@ services:
       IQD_LOG_LEVEL: ${IQD_LOG_LEVEL:-info}
       IQD_DOCKER_SOCK: /var/run/docker.sock
       IQD_OBSERVE_SECONDS: ${IQD_OBSERVE_SECONDS:-15}
-      IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:?задайте IQD_ADMIN_TOKEN (вход владельца в дашборд)}
+      # Необязателен: `iqd install` пишет secrets/admin.token в том; env перекрывает (полигон).
+      IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:-}
     volumes:
       - iqd-data:/var/lib/iqd
       - /var/run/docker.sock:/var/run/docker.sock
@@ -62,7 +63,8 @@ services:
       IQD_DATA_DIR: /var/lib/iqd
       IQD_PEPPER_FILE: /var/lib/iqd/secrets/pepper
       IQD_LOG_LEVEL: ${IQD_LOG_LEVEL:-info}
-      IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:?задайте IQD_ADMIN_TOKEN (вход владельца в дашборд)}
+      # Необязателен: `iqd install` пишет secrets/admin.token в том; env перекрывает (полигон).
+      IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:-}
     ports:
       - "127.0.0.1:18880:8080"
     healthcheck:

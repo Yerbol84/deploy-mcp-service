@@ -20,7 +20,8 @@ Docker — без SSH, без ручной рутины.
 # 1) первичная установка: секреты (0400), scopes, bootstrap-ключ, вопросы про публикацию
 ./run_local.sh up
 # 2) дашборд и healthz
-open http://127.0.0.1:18880/      # вход: IQD_ADMIN_TOKEN (по умолчанию для полигона poligon-admin-token)
+open http://127.0.0.1:18880/      # вход: токен из secrets/admin.token (его печатает install) или IQD_ADMIN_TOKEN
+docker exec iqd-executor cat /var/lib/iqd/secrets/admin.token
 curl http://127.0.0.1:18880/healthz
 ```
 

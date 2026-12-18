@@ -7,8 +7,8 @@ cd "$(dirname "$0")"
 PORT=18880
 VOLUME=iqdeploymcp-data
 COMPOSE="docker compose -f compose.yaml"
-# Вход владельца в дашборд: без токена дашборд закрыт. Для полигона — понятный дефолт.
-export IQD_ADMIN_TOKEN="${IQD_ADMIN_TOKEN:-poligon-admin-token}"
+# Вход владельца: токен пишет `iqd install` в secrets/admin.token (0400) внутри тома.
+# Переопределить можно через IQD_ADMIN_TOKEN=… ./run_local.sh up
 
 log() { printf '\033[36m[iqd]\033[0m %s\n' "$*"; }
 die() { printf '\033[31m[iqd] %s\033[0m\n' "$*" >&2; exit 1; }
