@@ -32,6 +32,11 @@
 3. **Observe 120с по умолчанию** — на полигоне операция висела минуты. → `IQD_OBSERVE_SECONDS=15`.
 4. **Осиротевший контейнер `iqd-serve`** от прежней односервисной раскладки. → удалён; в
    `run_local.sh` рекомендуется `--remove-orphans` при смене compose.
+5. **bind-mount `./var/iqd` под OrbStack** — каталог, созданный хостом (uid 501), маппится в
+   контейнер как root; uid 10001 не может писать (`unable to open database file`, `touch: No such file`),
+   даже при `chmod 777`. → данные узла перенесены в **named volume `iqdeploymcp-data`**
+   (`/var/lib/iqd`, владелец iqd:iqd копируется из образа); `run_local.sh` проверяет наличие
+   `ledger.sqlite` в томе. Тот же приём годится для сервера.
 
 ## Отклонения / на будещее
 

@@ -1,7 +1,9 @@
 # Локальный полигон IQDeployMCP (AQ-DEPLOY-008): всё в контейнерах, наружу только loopback.
 # Порт 18880 выбран свободным (18800 занят aq-directory, 18790–18799 — платформенные сервисы).
 # Раскладка (IQD-ARCH-001/002): iqd-serve (без docker.sock, проксирует /mcp и /api/* по UDS) и
-# iqd-executor (docker.sock, ledger, секреты). Общий том ./var/iqd, сокет executor.sock внутри него.
+# iqd-executor (docker.sock, ledger, секреты). Общий том iqd-data (named volume: Docker копирует
+# владельца /var/lib/iqd = iqd:iqd из образа — bind-mount с хоста ломает uid 10001 под OrbStack),
+# сокет executor.sock внутри него.
 name: iqdeploymcp
 
 x-iqd: &iqd
@@ -17,7 +19,7 @@ x-iqd: &iqd
     IQD_PEPPER_FILE: /var/lib/iqd/secrets/pepper
     IQD_LOG_LEVEL: ${IQD_LOG_LEVEL:-info}
   volumes:
-    - ./var/iqd:/var/lib/iqd
+    - iqd-data:/var/lib/iqd
   read_only: true
   tmpfs:
     - /tmp:size=16m
@@ -43,7 +45,7 @@ services:
       IQD_OBSERVE_SECONDS: ${IQD_OBSERVE_SECONDS:-15}
       IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:?задайте IQD_ADMIN_TOKEN (вход владельца в дашборд)}
     volumes:
-      - ./var/iqd:/var/lib/iqd
+      - iqd-data:/var/lib/iqd
       - /var/run/docker.sock:/var/run/docker.sock
     # executor не слушает TCP (IQD-ARCH-002) — только unix-socket внутри тома.
 
@@ -66,3 +68,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+
+volumes:
+  iqd-data:
+    name: iqdeploymcp-data

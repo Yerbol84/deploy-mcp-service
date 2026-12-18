@@ -134,3 +134,25 @@ func TestKeyFormat(t *testing.T) {
 		t.Fatalf("ParseKey: %v %q %d", err, p, len(s))
 	}
 }
+
+// IQD-KEY-003: TTL по роли — operator 30/90 дней, monitor 90/180.
+func TestTTLPolicy(t *testing.T) {
+	if d, m := auth.TTLPolicy("operator"); d != 30*24*time.Hour || m != 90*24*time.Hour {
+		t.Fatalf("operator: %v/%v", d, m)
+	}
+	if d, m := auth.TTLPolicy("monitor"); d != 90*24*time.Hour || m != 180*24*time.Hour {
+		t.Fatalf("monitor: %v/%v", d, m)
+	}
+	if got, err := auth.ClampTTL("operator", 0); err != nil || got != 30*24*time.Hour {
+		t.Fatalf("default: %v %v", got, err)
+	}
+	if _, err := auth.ClampTTL("operator", 91*24*time.Hour); err == nil {
+		t.Fatal("operator 91д должен быть отклонён")
+	}
+	if got, err := auth.ClampTTL("monitor", 120*24*time.Hour); err != nil || got != 120*24*time.Hour {
+		t.Fatalf("monitor 120д: %v %v", got, err)
+	}
+	if _, err := auth.ClampTTL("monitor", 181*24*time.Hour); err == nil {
+		t.Fatal("monitor 181д должен быть отклонён")
+	}
+}

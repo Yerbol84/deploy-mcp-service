@@ -72,6 +72,13 @@ CREATE TABLE operations (
 );
 CREATE UNIQUE INDEX one_active_operation ON operations(product_id, environment)
   WHERE status IN ('QUEUED','RUNNING','NEEDS_HUMAN');
+-- Зафиксированные версии секретов на операцию (IQD-SEC-010): откат/повтор используют те же версии.
+CREATE TABLE operation_secrets (
+  operation_id TEXT NOT NULL REFERENCES operations(operation_id),
+  ref TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  PRIMARY KEY (operation_id, ref)
+);
 CREATE TABLE operation_journal (
   id INTEGER PRIMARY KEY,
   operation_id TEXT NOT NULL REFERENCES operations(operation_id),

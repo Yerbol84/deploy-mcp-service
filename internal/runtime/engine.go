@@ -244,6 +244,12 @@ func probe(ctx context.Context, kind, ip string, port int, path string, expect i
 
 // BuildEnv собирает env контейнера: обычные значения + секреты (значения не логируются).
 func (e *Engine) BuildEnv(ctx context.Context, m manifest.Manifest, overrides map[string]string) ([]string, error) {
+	return e.BuildEnvPinned(ctx, m, overrides, nil)
+}
+
+// BuildEnvPinned — как BuildEnv, но версии секретов фиксированы на операцию (IQD-SEC-010).
+// pins[ref] задаёт версию; nil → последняя действующая.
+func (e *Engine) BuildEnvPinned(ctx context.Context, m manifest.Manifest, overrides map[string]string, pins map[string]int) ([]string, error) {
 	env := []string{"IQD_PRODUCT=" + m.ProductID}
 	for _, v := range m.Env {
 		if v.Value != nil {
@@ -254,7 +260,12 @@ func (e *Engine) BuildEnv(ctx context.Context, m manifest.Manifest, overrides ma
 			env = append(env, v.Name+"="+o)
 			continue
 		}
-		ver, err := e.S.Latest(ctx, v.SecretRef)
+		pinned, hasPin := pins[v.SecretRef]
+		ver := pinned
+		var err error
+		if !hasPin {
+			ver, err = e.S.Latest(ctx, v.SecretRef)
+		}
 		if errors.Is(err, ledger.ErrNotFound) {
 			return nil, fmt.Errorf("SECRET_MISSING: %s", v.SecretRef)
 		}

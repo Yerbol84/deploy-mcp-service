@@ -168,9 +168,18 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		return DeployResult{}, err
 	}
 	if activeRelease == rel.ID && activeSlot != "" {
-		// Идемпотентно: уже выложено.
-		_ = e.SetOperation(ctx, op.ID, "SUCCEEDED", "already-active", nil)
-		return DeployResult{OperationID: op.ID, Status: "SUCCEEDED", Step: "already-active"}, nil
+		// Идемпотентно: уже выложено. Исключение — ротация секрета (IQD-SEC-010): если для
+		// продукта появилась новая действующая версия секрета, повторный deploy_release того же
+		// релиза делает перевыкладку с новыми версиями (активное поколение фиксирует свои).
+		rotated, rerr := e.secretRotated(ctx, req.ProductID, env, m)
+		if rerr != nil {
+			return DeployResult{}, rerr
+		}
+		if !rotated {
+			_ = e.SetOperation(ctx, op.ID, "SUCCEEDED", "already-active", nil)
+			return DeployResult{OperationID: op.ID, Status: "SUCCEEDED", Step: "already-active"}, nil
+		}
+		_ = e.Journal(ctx, op.ID, "prepare", "info", map[string]string{"note": "secret-rotation"})
 	}
 	candidate := SlotA
 	if activeSlot == SlotA {
@@ -201,7 +210,14 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		migrateNote = note
 	}
 
-	envv, err := e.BuildEnv(ctx, m, nil)
+	// Версии секретов фиксируются на операцию (IQD-SEC-010): повтор/откат используют те же
+	// версии; свежесозданная версия не подменяет значения «на лету».
+	pins, err := e.pinSecrets(ctx, op.ID, m)
+	if err != nil {
+		_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
+		return DeployResult{}, err
+	}
+	envv, err := e.BuildEnvPinned(ctx, m, nil, pins)
 	if err != nil {
 		_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
 		return DeployResult{}, err
@@ -365,6 +381,66 @@ func (e *Engine) bindsFor(ctx context.Context, product, env string, m manifest.M
 		binds = append(binds, e.EnsureVolume(ctx, product, env, "db")+":"+dbDataDir+":rw")
 	}
 	return binds
+}
+
+// secretRotated отвечает, появилась ли новая действующая версия секрета для манифеста
+// относительно версий, зафиксированных последней успешной операцией выкладки продукта.
+func (e *Engine) secretRotated(ctx context.Context, product, env string, m manifest.Manifest) (bool, error) {
+	if len(m.Env) == 0 {
+		return false, nil
+	}
+	for _, v := range m.Env {
+		if v.SecretRef == "" {
+			continue
+		}
+		// Версия, которой реально выложен продукт: пин последней успешной выкладки с этим ref.
+		var pinned int
+		if err := e.L.DB().QueryRowContext(ctx, `SELECT os.version FROM operation_secrets os
+			JOIN operations o ON o.operation_id = os.operation_id
+			WHERE o.product_id=? AND o.environment=? AND o.kind='deploy' AND o.status='SUCCEEDED'
+			  AND os.ref=? ORDER BY o.updated_at DESC LIMIT 1`, product, env, v.SecretRef).Scan(&pinned); err != nil {
+			continue
+		}
+		latest, err := e.S.Latest(ctx, v.SecretRef)
+		if err != nil {
+			continue
+		}
+		if latest != pinned {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// pinSecrets фиксирует версии секретов операции: первый вызов записывает latest, последующие
+// берут сохранённые (идемпотентно; отзыв версии делает Get ошибкой → откат на неё блокируется).
+func (e *Engine) pinSecrets(ctx context.Context, opID string, m manifest.Manifest) (map[string]int, error) {
+	pins := map[string]int{}
+	for _, v := range m.Env {
+		if v.SecretRef == "" {
+			continue
+		}
+		var ver int
+		err := e.L.DB().QueryRowContext(ctx, `SELECT version FROM operation_secrets WHERE operation_id=? AND ref=?`,
+			opID, v.SecretRef).Scan(&ver)
+		if err == nil {
+			pins[v.SecretRef] = ver
+			continue
+		}
+		ver, err = e.S.Latest(ctx, v.SecretRef)
+		if err != nil {
+			if errors.Is(err, ledger.ErrNotFound) {
+				return nil, fmt.Errorf("SECRET_MISSING: %s", v.SecretRef)
+			}
+			return nil, err
+		}
+		if _, err := e.L.DB().ExecContext(ctx, `INSERT OR IGNORE INTO operation_secrets(operation_id,ref,version)
+			VALUES(?,?,?)`, opID, v.SecretRef, ver); err != nil {
+			return nil, err
+		}
+		pins[v.SecretRef] = ver
+	}
+	return pins, nil
 }
 
 // ensureVolumeOwnership выставляет владельца томов продукта под uid приложения.

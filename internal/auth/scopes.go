@@ -178,3 +178,25 @@ func RevokeKey(ctx context.Context, l *ledger.Ledger, keyID string) error {
 	}
 	return nil
 }
+
+// TTLPolicy — пределы жизни ключа по роли (IQD-KEY-003): operator 30 дней (макс 90),
+// monitor 90 (макс 180). Возвращает TTL по умолчанию и максимум.
+func TTLPolicy(role string) (def, max time.Duration) {
+	if role == RoleMonitor {
+		return 90 * 24 * time.Hour, 180 * 24 * time.Hour
+	}
+	return 30 * 24 * time.Hour, 90 * 24 * time.Hour
+}
+
+// ClampTTL применяет политику IQD-KEY-003: пустой TTL → значение по умолчанию;
+// слишком большой → ошибка.
+func ClampTTL(role string, ttl time.Duration) (time.Duration, error) {
+	def, max := TTLPolicy(role)
+	if ttl <= 0 {
+		return def, nil
+	}
+	if ttl > max {
+		return 0, fmt.Errorf("auth: ttl %s превышает максимум %s для роли %s (IQD-KEY-003)", ttl, max, role)
+	}
+	return ttl, nil
+}

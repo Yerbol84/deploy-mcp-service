@@ -107,6 +107,11 @@ func keyCreate(ctx context.Context, dataDir string, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
+	eff, err := auth.ClampTTL(role, *ttl)
+	if err != nil {
+		return err
+	}
+	ttl = &eff
 	token, keyID, _, err := auth.NewKey(role)
 	if err != nil {
 		return err

@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 
 PORT=18880
-DATA=./var/iqd
+VOLUME=iqdeploymcp-data
 COMPOSE="docker compose -f compose.yaml"
 # Вход владельца в дашборд: без токена дашборд закрыт. Для полигона — понятный дефолт.
 export IQD_ADMIN_TOKEN="${IQD_ADMIN_TOKEN:-poligon-admin-token}"
@@ -18,9 +18,11 @@ need_docker() {
 }
 
 init_data() {
-  [ -f "$DATA/ledger.sqlite" ] && return 0
-  log "первичная инициализация $DATA"
-  mkdir -p "$DATA"
+  # Данные узла — named volume iqdeploymcp-data (том создаётся Docker-ом с владельцем из образа).
+  if docker run --rm -v "$VOLUME:/d" --entrypoint sh iqd:${IQD_VERSION:-0.2.0} -c 'test -f /d/ledger.sqlite' 2>/dev/null; then
+    return 0
+  fi
+  log "первичная инициализация тома $VOLUME"
   $COMPOSE build iqd-executor >/dev/null
   # Первичная установка: секреты + scopes + bootstrap-ключ (показывается один раз).
   # Выбор публикации — [3] без edge (полигон локальный), дальше edge можно включить `iqd edge quick`.

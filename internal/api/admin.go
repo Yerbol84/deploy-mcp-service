@@ -183,18 +183,23 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "нужен scope_id")
 		return
 	}
-	ttl := 30 * 24 * time.Hour
+	role := auth.RoleMonitor
+	if err := s.L.DB().QueryRowContext(r.Context(), `SELECT role FROM scopes WHERE scope_id=?`, in.ScopeID).Scan(&role); err != nil {
+		writeJSONError(w, http.StatusNotFound, "scope не найден")
+		return
+	}
+	var ttl time.Duration
 	if in.TTL != "" {
 		d, err := time.ParseDuration(in.TTL)
-		if err != nil || d <= 0 || d > 365*24*time.Hour {
-			writeJSONError(w, http.StatusBadRequest, "ttl: от 1s до 8760h")
+		if err != nil || d <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "ttl: некорректная длительность")
 			return
 		}
 		ttl = d
 	}
-	role := auth.RoleMonitor
-	if err := s.L.DB().QueryRowContext(r.Context(), `SELECT role FROM scopes WHERE scope_id=?`, in.ScopeID).Scan(&role); err != nil {
-		writeJSONError(w, http.StatusNotFound, "scope не найден")
+	ttl, err := auth.ClampTTL(role, ttl)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	token, keyID, _, err := auth.NewKey(role)
