@@ -1,0 +1,445 @@
+// Package docker — минимальный клиент Docker Engine API по unix socket.
+// Своя реализация вместо SDK: нужен маленький образ и полный контроль над аргументами
+// (IQD-ARCH-005: никакой оболочки, только массив аргументов и типизированные поля).
+package docker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Client — клиент Engine API.
+type Client struct {
+	http *http.Client
+	base string
+}
+
+// NewUnix создаёт клиент к /var/run/docker.sock (или иному сокету).
+func NewUnix(socket string) *Client {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+		MaxIdleConns:    4,
+		IdleConnTimeout: 30 * time.Second,
+	}
+	return &Client{http: &http.Client{Transport: tr, Timeout: 0}, base: "http://docker"}
+}
+
+// APIError — ошибка Engine API.
+type APIError struct {
+	Status int
+	Body   string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("docker: %d %s", e.Status, strings.TrimSpace(e.Body))
+}
+
+// IsNotFound — объект отсутствует.
+func IsNotFound(err error) bool { return statusIs(err, http.StatusNotFound) }
+
+// IsNotModified — операция не изменила состояние (304: уже остановлен и т.п.).
+func IsNotModified(err error) bool { return statusIs(err, http.StatusNotModified) }
+
+func statusIs(err error, code int) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == code
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("docker: %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		return &APIError{Status: resp.StatusCode, Body: string(b)}
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
+}
+
+// Ping проверяет доступность демона.
+func (c *Client) Ping(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/_ping", nil, nil)
+}
+
+// Version — версия демона.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	var v struct {
+		Version string `json:"Version"`
+	}
+	err := c.do(ctx, http.MethodGet, "/version", nil, &v)
+	return v.Version, err
+}
+
+// Image — сведения об образе.
+type Image struct {
+	ID          string   `json:"Id"`
+	RepoDigests []string `json:"RepoDigests"`
+}
+
+// InspectImage читает образ; ErrNotFound, если его нет.
+func (c *Client) InspectImage(ctx context.Context, ref string) (Image, error) {
+	var img Image
+	err := c.do(ctx, http.MethodGet, "/images/"+url.PathEscape(ref)+"/json", nil, &img)
+	return img, err
+}
+
+// Pull тянет образ по ссылке (repo:tag или repo@sha256:…). Прогресс отбрасывается, ошибки — из потока.
+func (c *Client) Pull(ctx context.Context, ref string) error {
+	q := url.Values{"fromImage": {ref}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/images/create?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("docker: pull %s: %w", ref, err)
+	}
+	defer resp.Body.Close()
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var m struct {
+			Error       string `json:"error"`
+			ErrorDetail struct {
+				Message string `json:"message"`
+			} `json:"errorDetail"`
+		}
+		if err := dec.Decode(&m); err == io.EOF {
+			break
+		} else if err != nil {
+			return fmt.Errorf("docker: pull %s: %w", ref, err)
+		}
+		if m.Error != "" {
+			return fmt.Errorf("docker: pull %s: %s", ref, m.Error)
+		}
+	}
+	if resp.StatusCode >= 400 {
+		return &APIError{Status: resp.StatusCode, Body: "pull failed"}
+	}
+	return nil
+}
+
+// ContainerSpec — параметры создания контейнера. Никаких privileged/devices/host-сетей (IQD-MAN-006).
+type ContainerSpec struct {
+	Name  string
+	Image string
+	Env   []string
+	Cmd   []string
+	// Entrypoint — переопределяет ENTRYPOINT образа (для миграторов и фиксированных команд).
+	Entrypoint []string
+	Labels     map[string]string
+	Networks   []string
+	Ports      map[string]string // "8080/tcp" -> "127.0.0.1:18001"
+	CPUs       float64
+	Memory     int64
+	PidsLimit  int64
+	ReadOnly   bool
+	User       string
+	StopSignal string
+	StopGrace  int
+	WorkingDir string
+	// Binds — тома: "volume-name:/в/контейнере" или "/ход:путь:/в/контейнере" (данные IQD: 0750, владелец uid приложения).
+	Binds []string
+	// OneShot — разовый контейнер (мигратор, init): без restart-политики.
+	OneShot bool
+	// HostNetwork — сеть хоста (edge-контейнер cloudflared, доступ к loopback узла).
+	HostNetwork bool
+}
+
+// Container — состояние контейнера.
+type Container struct {
+	ID    string `json:"Id"`
+	Name  string
+	State struct {
+		Status   string `json:"Status"`
+		Running  bool   `json:"Running"`
+		ExitCode int    `json:"ExitCode"`
+		Health   *struct {
+			Status string `json:"Status"`
+		} `json:"Health"`
+	} `json:"State"`
+	Config struct {
+		Image  string            `json:"Image"`
+		Labels map[string]string `json:"Labels"`
+	} `json:"Config"`
+	NetworkSettings struct {
+		Networks map[string]struct {
+			IPAddress string `json:"IPAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
+}
+
+// CreateContainer создаёт контейнер и возвращает id.
+func (c *Client) CreateContainer(ctx context.Context, s ContainerSpec) (string, error) {
+	type portBinding struct {
+		HostIP   string `json:"HostIp"`
+		HostPort string `json:"HostPort"`
+	}
+	exposed := map[string]struct{}{}
+	bindings := map[string][]portBinding{}
+	for cport, host := range s.Ports {
+		exposed[cport] = struct{}{}
+		hostIP, hostPort, _ := strings.Cut(host, ":")
+		bindings[cport] = append(bindings[cport], portBinding{HostIP: hostIP, HostPort: hostPort})
+	}
+	body := map[string]any{
+		"Image":  s.Image,
+		"Env":    s.Env,
+		"Labels": s.Labels,
+		"HostConfig": map[string]any{
+			"PortBindings":   bindings,
+			"ReadonlyRootfs": s.ReadOnly,
+			"SecurityOpt":    []string{"no-new-privileges:true"},
+			"CapDrop":        []string{"ALL"},
+			"PidsLimit":      s.PidsLimit,
+			"Memory":         s.Memory,
+			"NanoCpus":       int64(s.CPUs * 1e9),
+			"RestartPolicy":  restartPolicy(s.OneShot),
+			"StopSignal":     s.StopSignal,
+			"StopTimeout":    s.StopGrace,
+			"Binds":          s.Binds,
+		},
+	}
+	if len(s.Cmd) > 0 {
+		body["Cmd"] = s.Cmd
+	}
+	if len(s.Entrypoint) > 0 {
+		body["Entrypoint"] = s.Entrypoint
+	}
+	if len(exposed) > 0 {
+		body["ExposedPorts"] = exposed
+	}
+	if s.User != "" {
+		body["User"] = s.User
+	}
+	if s.WorkingDir != "" {
+		body["WorkingDir"] = s.WorkingDir
+	}
+	if s.HostNetwork {
+		body["HostConfig"].(map[string]any)["NetworkMode"] = "host"
+	} else if len(s.Networks) > 0 {
+		body["NetworkingConfig"] = map[string]any{
+			"EndpointsConfig": map[string]any{s.Networks[0]: map[string]any{}},
+		}
+	}
+	var res struct {
+		ID string `json:"Id"`
+	}
+	q := url.Values{"name": {s.Name}}
+	if err := c.do(ctx, http.MethodPost, "/containers/create?"+q.Encode(), body, &res); err != nil {
+		return "", err
+	}
+	// Остальные сети подключаются после создания.
+	if s.HostNetwork {
+		return res.ID, nil
+	}
+	for _, n := range s.Networks[min(1, len(s.Networks)):] {
+		if err := c.ConnectNetwork(ctx, n, res.ID); err != nil {
+			return res.ID, err
+		}
+	}
+	return res.ID, nil
+}
+
+func restartPolicy(oneShot bool) map[string]any {
+	if oneShot {
+		return map[string]any{"Name": "no"}
+	}
+	return map[string]any{"Name": "unless-stopped"}
+}
+
+// Start запускает контейнер.
+func (c *Client) Start(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/containers/"+id+"/start", nil, nil)
+}
+
+// Stop останавливает контейнер с таймаутом.
+func (c *Client) Stop(ctx context.Context, id string, timeout int) error {
+	path := fmt.Sprintf("/containers/%s/stop?t=%d", id, timeout)
+	err := c.do(ctx, http.MethodPost, path, nil, nil)
+	if IsNotModified(err) {
+		return nil // уже остановлен
+	}
+	return err
+}
+
+// ForceRemove удаляет контейнер принудительно (остановит, если запущен).
+func (c *Client) ForceRemove(ctx context.Context, nameOrID string) error {
+	err := c.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(nameOrID)+"?force=1&v=0", nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// Remove удаляет контейнер (с томами только при явном флаге).
+func (c *Client) Remove(ctx context.Context, id string, volumes bool) error {
+	path := fmt.Sprintf("/containers/%s?force=0&v=%t", id, volumes)
+	err := c.do(ctx, http.MethodDelete, path, nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+// Inspect читает контейнер по имени или id.
+func (c *Client) Inspect(ctx context.Context, ref string) (Container, error) {
+	var ct Container
+	err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(ref)+"/json", nil, &ct)
+	return ct, err
+}
+
+// List фильтрует контейнеры по меткам.
+func (c *Client) List(ctx context.Context, labels map[string]string) ([]Container, error) {
+	filters := map[string]map[string]bool{"label": {}}
+	for k, v := range labels {
+		filters["label"][k+"="+v] = true
+	}
+	b, _ := json.Marshal(filters)
+	q := url.Values{"filters": {string(b)}, "all": {"1"}}
+	var out []struct {
+		ID     string            `json:"Id"`
+		Names  []string          `json:"Names"`
+		Image  string            `json:"Image"`
+		State  string            `json:"State"`
+		Status string            `json:"Status"`
+		Labels map[string]string `json:"Labels"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/containers/json?"+q.Encode(), nil, &out); err != nil {
+		return nil, err
+	}
+	// Список возвращает сокращённую форму: State — строка, Health — префикс в Status.
+	res := make([]Container, 0, len(out))
+	for _, o := range out {
+		c := Container{ID: o.ID, Name: o.ID[:min(12, len(o.ID))]}
+		if len(o.Names) > 0 {
+			c.Name = o.Names[0]
+		}
+		c.State.Status = o.State
+		c.State.Running = o.State == "running"
+		c.Config.Image = o.Image
+		c.Config.Labels = o.Labels
+		res = append(res, c)
+	}
+	return res, nil
+}
+
+// Logs возвращает stdout+stderr контейнера, до tail строк и не более maxBytes (IQD-SEC-012).
+func (c *Client) Logs(ctx context.Context, ref string, tail int, maxBytes int64) ([]byte, error) {
+	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "timestamps": {"1"}, "tail": {fmt.Sprint(tail)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/containers/"+url.PathEscape(ref)+"/logs?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &APIError{Status: resp.StatusCode, Body: string(b)}
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	if err != nil {
+		return nil, err
+	}
+	return Demux(raw), nil
+}
+
+// Demux снимает 8-байтовые заголовки мультиплексирования Docker.
+func Demux(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for len(b) >= 8 {
+		size := int(b[4])<<24 | int(b[5])<<16 | int(b[6])<<8 | int(b[7])
+		if size < 0 || 8+size > len(b) {
+			break
+		}
+		out = append(out, b[8:8+size]...)
+		b = b[8+size:]
+	}
+	if len(out) == 0 {
+		return b
+	}
+	return out
+}
+
+// NetworkSpec — сеть продукта.
+type NetworkSpec struct {
+	Name     string
+	Internal bool
+	Labels   map[string]string
+}
+
+// EnsureNetwork создаёт сеть, если её нет.
+func (c *Client) EnsureNetwork(ctx context.Context, s NetworkSpec) error {
+	var n struct {
+		ID string `json:"Id"`
+	}
+	err := c.do(ctx, http.MethodGet, "/networks/"+url.PathEscape(s.Name), nil, &n)
+	if err == nil {
+		return nil
+	}
+	if !IsNotFound(err) {
+		return err
+	}
+	body := map[string]any{
+		"Name":           s.Name,
+		"Driver":         "bridge",
+		"Internal":       s.Internal,
+		"Labels":         s.Labels,
+		"CheckDuplicate": true,
+	}
+	return c.do(ctx, http.MethodPost, "/networks/create", body, nil)
+}
+
+// ConnectNetwork подключает контейнер к сети (идемпотентно).
+func (c *Client) ConnectNetwork(ctx context.Context, network, containerID string) error {
+	body := map[string]any{"Container": containerID}
+	err := c.do(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", body, nil)
+	if err != nil && strings.Contains(err.Error(), "already exists") {
+		return nil
+	}
+	return err
+}
+
+// RemoveNetwork удаляет сеть, если она пуста.
+func (c *Client) RemoveNetwork(ctx context.Context, name string) error {
+	err := c.do(ctx, http.MethodDelete, "/networks/"+url.PathEscape(name), nil, nil)
+	if IsNotFound(err) {
+		return nil
+	}
+	return err
+}

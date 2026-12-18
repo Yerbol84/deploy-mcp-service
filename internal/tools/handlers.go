@@ -1,0 +1,229 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"runtime"
+	"sort"
+	"syscall"
+	"time"
+
+	"github.com/aqplatform/iqdeploymcp/internal/mcp"
+)
+
+func toolCapabilities(d Deps) mcp.Tool {
+	return mcp.Tool{
+		Name:  "get_capabilities",
+		Title: "Возможности узла",
+		Description: "Версия IQD, профили, драйверы, лимиты, режим публикации (edge) и стабильность, " +
+			"а также права текущего ключа. Вызывайте, если не знаете, что умеет узел.",
+		InputSchema: emptyObject,
+		Handler: func(ctx context.Context, _ json.RawMessage) (*mcp.ToolResult, *mcp.Error) {
+			return capabilities(ctx, d), nil
+		},
+	}
+}
+
+func capabilities(ctx context.Context, d Deps) *mcp.ToolResult {
+	c := callOf(ctx)
+	data := map[string]any{
+		"product_version": d.Cfg.Version,
+		"mcp": map[string]any{
+			"transport":          "streamable_http",
+			"stateless":          true,
+			"spec_pinned":        d.mcpSpec(),
+			"spec_versions":      []string{"2025-11-25", "2026-07-28"},
+			"auth_scheme":        "bearer",
+			"auth_header":        "Authorization",
+			"endpoint":           endpoint(d),
+			"key_prefix_mcp":     "iqd_mcp_",
+			"key_prefix_runtime": "iqd_sk_",
+		},
+		"profiles":   []string{"stateless_web_api", "stateless_with_external_db", "stateful_with_bundled_db", "static_frontend", "worker_service"},
+		"lifecycles": []string{"runner", "app"},
+		"drivers": map[string][]string{
+			"data": {"postgres", "sqlite"}, "ingress": {"caddy"}, "runtime": {"docker_compose"},
+			"edge": {"disabled", "direct", "cloudflare", "quick-tunnel"},
+		},
+		"limits": map[string]any{
+			"read_logs_max_lines": 500, "max_upload_bytes": int64(4) << 30,
+			"plan_ttl_seconds": 900, "observe_seconds": 120,
+		},
+		"edge": map[string]any{
+			"mode": d.Cfg.Edge.Mode, "host": d.Cfg.Edge.Host, "url": d.Cfg.Edge.URL,
+			"stability": edgeStability(d.Cfg.Edge.Mode),
+		},
+		"scope": map[string]any{
+			"name": c.Key.Name, "role": c.Key.Role, "products": c.Key.Products,
+			"environments": c.Key.Environments, "capabilities": SortedCaps(c.Key.Caps),
+			"expires_at": c.Key.ExpiresAt.UTC().Format(time.RFC3339),
+		},
+		"not_supported": []string{"shell", "free_sql", "arbitrary_paths", "privileged_containers", "host_network"},
+		"trace_id":      c.Trace,
+	}
+	return mcp.OK(c.Trace, data, &mcp.Next{Tool: "get_node_health",
+		Args: map[string]any{}, Why: "узнать состояние узла"})
+}
+
+func edgeStability(mode string) string {
+	switch mode {
+	case "direct", "cloudflare":
+		return "stable"
+	case "quick-tunnel":
+		return "best-effort"
+	default:
+		return "unpublished"
+	}
+}
+
+func endpoint(d Deps) string {
+	if d.Cfg.Edge.URL != "" {
+		return d.Cfg.Edge.URL + "/mcp"
+	}
+	return ""
+}
+
+func (d Deps) mcpSpec() string { return "2025-11-25" }
+
+func toolNodeHealth(d Deps) mcp.Tool {
+	return mcp.Tool{
+		Name:        "get_node_health",
+		Title:       "Состояние узла",
+		Description: "Живость IQD, версия, режим edge, дисковое место, число продуктов и активных операций, память процесса.",
+		InputSchema: emptyObject,
+		Handler: func(ctx context.Context, _ json.RawMessage) (*mcp.ToolResult, *mcp.Error) {
+			return nodeHealth(ctx, d), nil
+		},
+	}
+}
+
+func diskUsage(path string) (int, uint64) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, 0
+	}
+	used := st.Blocks - st.Bavail
+	if st.Blocks == 0 {
+		return 0, 0
+	}
+	return int(used * 100 / st.Blocks), st.Bavail * uint64(st.Bsize)
+}
+
+func nodeHealth(ctx context.Context, d Deps) *mcp.ToolResult {
+	c := callOf(ctx)
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	var products, open int64
+	_ = d.L.DB().QueryRowContext(ctx, `SELECT count(*) FROM products`).Scan(&products)
+	_ = d.L.DB().QueryRowContext(ctx, `SELECT count(*) FROM operations WHERE status IN ('QUEUED','RUNNING','NEEDS_HUMAN')`).Scan(&open)
+	pct, free := diskUsage(d.Cfg.DataDir)
+	ledgerOK := d.L.Ping(ctx) == nil
+	status := "ok"
+	if !ledgerOK || pct >= 90 {
+		status = "degraded"
+	}
+	data := map[string]any{
+		"status":          status,
+		"version":         d.Cfg.Version,
+		"time":            time.Now().UTC().Format(time.RFC3339),
+		"ledger_ok":       ledgerOK,
+		"edge":            map[string]any{"mode": d.Cfg.Edge.Mode, "url": d.Cfg.Edge.URL},
+		"products":        products,
+		"open_operations": open,
+		"disk":            map[string]any{"used_percent": pct, "free_bytes": free},
+		"process":         map[string]any{"rss_bytes": int64(m.Sys), "goroutines": runtime.NumGoroutine()},
+		"trace_id":        c.Trace,
+	}
+	return mcp.OK(c.Trace, data, &mcp.Next{Tool: "list_docs", Args: map[string]any{}, Why: "что умеет узел"})
+}
+
+func toolIntegrationCheck(d Deps) mcp.Tool {
+	return mcp.Tool{
+		Name:  "integration_check",
+		Title: "Проверка связности",
+		Description: "Проверяет ledger, каталог данных, исполнитель и режим edge. Не меняет состояние. " +
+			"Обязательный инструмент стандарта AQ (AQ-MCP-007).",
+		InputSchema: emptyObject,
+		Handler: func(ctx context.Context, _ json.RawMessage) (*mcp.ToolResult, *mcp.Error) {
+			return integrationCheck(ctx, d), nil
+		},
+	}
+}
+
+func integrationCheck(ctx context.Context, d Deps) *mcp.ToolResult {
+	c := callOf(ctx)
+	checks := []map[string]any{}
+	add := func(name string, ok bool, detail string) {
+		checks = append(checks, map[string]any{"check": name, "ok": ok, "detail": detail})
+	}
+	add("ledger", d.L.Ping(ctx) == nil, "SQLite WAL")
+	st, err := os.Stat(d.Cfg.DataDir)
+	add("data_dir", err == nil && st.IsDir(), d.Cfg.DataDir)
+	execOK := d.ExecOK != nil && d.ExecOK()
+	add("executor", execOK, "unix socket исполнителя")
+	add("edge", d.Cfg.Edge.Mode != "disabled", d.Cfg.Edge.Mode)
+	allOK := true
+	for _, ch := range checks {
+		if !ch["ok"].(bool) {
+			allOK = false
+		}
+	}
+	return mcp.OK(c.Trace, map[string]any{"ok": allOK, "checks": checks, "trace_id": c.Trace}, nil)
+}
+
+func toolListDocs(d Deps) mcp.Tool {
+	return mcp.Tool{
+		Name:  "list_docs",
+		Title: "Документация",
+		Description: "Список встроенных документов IQD (выкладка, ключи, миграции, edge, протокол агента). " +
+			"Обязательный инструмент стандарта AQ (AQ-MCP-007).",
+		InputSchema: emptyObject,
+		Handler: func(ctx context.Context, _ json.RawMessage) (*mcp.ToolResult, *mcp.Error) {
+			return listDocs(ctx, d), nil
+		},
+	}
+}
+
+func listDocs(ctx context.Context, d Deps) *mcp.ToolResult {
+	c := callOf(ctx)
+	slugs := make([]string, 0, len(d.Docs))
+	for k := range d.Docs {
+		slugs = append(slugs, k)
+	}
+	sort.Strings(slugs)
+	docs := make([]map[string]any, 0, len(slugs))
+	for _, s := range slugs {
+		docs = append(docs, map[string]any{"slug": s, "uri": "iqd://docs/" + s, "bytes": len(d.Docs[s])})
+	}
+	return mcp.OK(c.Trace, map[string]any{"docs": docs, "trace_id": c.Trace},
+		&mcp.Next{Tool: "read_doc", Args: map[string]any{"slug": "agent-protocol"}, Why: "порядок работы агента"})
+}
+
+func toolReadDoc(d Deps) mcp.Tool {
+	return mcp.Tool{
+		Name:        "read_doc",
+		Title:       "Читать документ",
+		Description: "Возвращает встроенный документ по slug из list_docs.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"slug":{"type":"string","enum":["deploy","keys","migrations","edge","agent-protocol"]}},"required":["slug"],"additionalProperties":false}`),
+		Handler: func(ctx context.Context, raw json.RawMessage) (*mcp.ToolResult, *mcp.Error) {
+			c := callOf(ctx)
+			var in struct {
+				Slug string `json:"slug"`
+			}
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &in); err != nil {
+					return nil, &mcp.Error{Code: mcp.CodeInvalidParams, Message: "некорректный аргумент slug"}
+				}
+			}
+			text, ok := d.Docs[in.Slug]
+			if !ok {
+				return mcp.Fail(c.Trace, mcp.StepErr{Code: mcp.CodeNotFound, Stage: "read_doc",
+					Reason: "нет документа с slug " + in.Slug, RequiredAction: "вызвать list_docs",
+					DocRef: "AQ-MCP-011"}), nil
+			}
+			return mcp.OK(c.Trace, map[string]any{"slug": in.Slug, "uri": "iqd://docs/" + in.Slug,
+				"markdown": text, "untrusted": false, "trace_id": c.Trace}, nil), nil
+		},
+	}
+}

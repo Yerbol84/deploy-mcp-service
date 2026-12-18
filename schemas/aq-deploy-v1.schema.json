@@ -1,0 +1,901 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "properties": {
+  "api_version": {
+   "const": "iqd/v1"
+  },
+  "product_id": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9-]{1,40}$"
+  },
+  "version": {
+   "type": "string",
+   "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$"
+  },
+  "profile": {
+   "enum": [
+    "stateless_web_api",
+    "stateless_with_external_db",
+    "stateful_with_bundled_db",
+    "static_frontend",
+    "worker_service",
+    "scheduled_job",
+    "network_service",
+    "backing_service"
+   ]
+  },
+  "artifact": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "image": {
+     "type": "string"
+    },
+    "digest": {
+     "type": "string",
+     "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "platform": {
+     "enum": [
+      "linux/amd64",
+      "linux/arm64"
+     ]
+    }
+   },
+   "required": [
+    "image",
+    "digest",
+    "platform"
+   ]
+  },
+  "resources": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "cpus": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "maximum": 64
+    },
+    "memory_limit": {
+     "type": "string",
+     "pattern": "^[1-9][0-9]*[MG]$"
+    },
+    "memory_reservation": {
+     "type": "string",
+     "pattern": "^[1-9][0-9]*[MG]$"
+    },
+    "pids_limit": {
+     "type": "integer",
+     "minimum": 16,
+     "maximum": 4096
+    }
+   },
+   "required": [
+    "cpus",
+    "memory_limit",
+    "memory_reservation"
+   ]
+  },
+  "env": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+     },
+     "value": {
+      "type": "string"
+     },
+     "secret_ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]+/[a-z0-9_]+$"
+     },
+     "required": {
+      "type": "boolean"
+     },
+     "pattern": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "oneOf": [
+     {
+      "required": [
+       "value"
+      ]
+     },
+     {
+      "required": [
+       "secret_ref"
+      ]
+     }
+    ]
+   }
+  },
+  "healthcheck": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "type": {
+     "enum": [
+      "http",
+      "tcp",
+      "command",
+      "heartbeat"
+     ]
+    },
+    "path": {
+     "type": "string",
+     "pattern": "^/"
+    },
+    "command": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "minItems": 1
+    },
+    "expected_status": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 599
+    },
+    "interval_seconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 300
+    },
+    "timeout_seconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 120
+    },
+    "retries": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 20
+    },
+    "start_timeout_seconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 900
+    },
+    "max_age_seconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 86400
+    }
+   },
+   "required": [
+    "type",
+    "interval_seconds",
+    "timeout_seconds",
+    "retries"
+   ],
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "http"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "path"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "command"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "command"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "type": {
+        "const": "heartbeat"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "max_age_seconds"
+      ]
+     }
+    }
+   ]
+  },
+  "network": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "internal_port": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 65535
+    },
+    "expose": {
+     "type": "boolean"
+    },
+    "egress": {
+     "enum": [
+      "none",
+      "internet"
+     ]
+    },
+    "domains": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "hostname"
+     },
+     "uniqueItems": true
+    },
+    "depends_on": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "product": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{1,40}$"
+       },
+       "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+       }
+      },
+      "required": [
+       "product",
+       "port"
+      ]
+     }
+    },
+    "published_ports": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "port": {
+        "type": "integer",
+        "minimum": 1024,
+        "maximum": 65535
+       },
+       "protocol": {
+        "enum": [
+         "tcp",
+         "udp"
+        ]
+       }
+      },
+      "required": [
+       "port",
+       "protocol"
+      ]
+     }
+    }
+   },
+   "required": [
+    "expose",
+    "egress"
+   ]
+  },
+  "volumes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$"
+     },
+     "target": {
+      "type": "string",
+      "pattern": "^/(?!proc|sys|dev|var/run|run)[A-Za-z0-9_./-]+$"
+     },
+     "mode": {
+      "enum": [
+       "ro",
+       "rw"
+      ]
+     },
+     "backup": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "target",
+     "mode",
+     "backup"
+    ]
+   }
+  },
+  "maintenance_page_path": {
+   "type": "string",
+   "pattern": "^(?!/)(?!.*\\.\\.).+\\.html$"
+  },
+  "retry_after_seconds": {
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 86400
+  },
+  "db": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "mode": {
+     "enum": [
+      "bundled",
+      "external"
+     ]
+    },
+    "engine": {
+     "enum": [
+      "postgres",
+      "sqlite"
+     ]
+    },
+    "engine_version": {
+     "type": "string"
+    },
+    "target_version": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1000000000
+    },
+    "min_compatible_version": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1000000000
+    },
+    "backward_compatible": {
+     "type": "boolean"
+    },
+    "migrate_command": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "minItems": 1
+    },
+    "status_command": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "minItems": 1
+    },
+    "migrations_dir": {
+     "const": "migrations"
+    },
+    "url_env": {
+     "type": "string",
+     "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "migrator_url_env": {
+     "type": "string",
+     "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "lock_timeout_ms": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 600000
+    },
+    "sqlite_volume": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9-]{1,40}$"
+    },
+    "sqlite_file": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]+[.](db|sqlite)$"
+    },
+    "resources": {
+     "$ref": "#/properties/resources"
+    },
+    "timeout_seconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3600
+    }
+   },
+   "required": [
+    "mode",
+    "engine",
+    "target_version",
+    "backward_compatible",
+    "status_command"
+   ],
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "mode": {
+        "const": "bundled"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "migrate_command",
+       "min_compatible_version",
+       "migrations_dir",
+       "timeout_seconds",
+       "url_env"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "mode": {
+        "const": "bundled"
+       },
+       "engine": {
+        "const": "postgres"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "engine_version",
+       "resources",
+       "lock_timeout_ms"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "mode": {
+        "const": "bundled"
+       },
+       "engine": {
+        "const": "sqlite"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "sqlite_volume",
+       "sqlite_file"
+      ]
+     }
+    }
+   ]
+  },
+  "processes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$"
+     },
+     "kind": {
+      "enum": [
+       "worker",
+       "cron"
+      ]
+     },
+     "command": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1
+      },
+      "minItems": 1
+     },
+     "writes_db": {
+      "type": "boolean"
+     },
+     "schedule": {
+      "type": "string"
+     },
+     "resources": {
+      "$ref": "#/properties/resources"
+     },
+     "healthcheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "enum": [
+         "http",
+         "tcp",
+         "command",
+         "heartbeat"
+        ]
+       },
+       "path": {
+        "type": "string",
+        "pattern": "^/"
+       },
+       "command": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1
+        },
+        "minItems": 1
+       },
+       "expected_status": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 599
+       },
+       "interval_seconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 300
+       },
+       "timeout_seconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 120
+       },
+       "retries": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+       },
+       "start_timeout_seconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 900
+       },
+       "max_age_seconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 86400
+       }
+      },
+      "required": [
+       "type",
+       "interval_seconds",
+       "timeout_seconds",
+       "retries"
+      ],
+      "allOf": [
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "http"
+          }
+         }
+        },
+        "then": {
+         "required": [
+          "path"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "command"
+          }
+         }
+        },
+        "then": {
+         "required": [
+          "command"
+         ]
+        }
+       },
+       {
+        "if": {
+         "properties": {
+          "type": {
+           "const": "heartbeat"
+          }
+         }
+        },
+        "then": {
+         "required": [
+          "max_age_seconds"
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "kind",
+     "command",
+     "writes_db",
+     "resources"
+    ],
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "kind": {
+         "const": "cron"
+        }
+       }
+      },
+      "then": {
+       "required": [
+        "schedule"
+       ]
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "kind": {
+         "const": "worker"
+        }
+       }
+      },
+      "then": {
+       "required": [
+        "healthcheck"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "schedule": {
+   "type": "string"
+  },
+  "actions": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$"
+     },
+     "component": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$"
+     },
+     "command": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1
+      },
+      "minItems": 1
+     },
+     "timeout_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+     },
+     "destructive": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "component",
+     "command",
+     "timeout_seconds",
+     "destructive"
+    ]
+   }
+  }
+ },
+ "required": [
+  "api_version",
+  "product_id",
+  "version",
+  "profile"
+ ],
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "aq-deploy.json iqd/v1",
+ "allOf": [
+  {
+   "required": [
+    "artifact",
+    "resources",
+    "healthcheck",
+    "network"
+   ]
+  },
+  {
+   "if": {
+    "properties": {
+     "profile": {
+      "enum": [
+       "stateless_web_api",
+       "static_frontend"
+      ]
+     }
+    }
+   },
+   "then": {
+    "not": {
+     "anyOf": [
+      {
+       "required": [
+        "db"
+       ]
+      },
+      {
+       "required": [
+        "volumes"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "profile": {
+      "enum": [
+       "stateless_web_api",
+       "stateless_with_external_db",
+       "static_frontend",
+       "stateful_with_bundled_db"
+      ]
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "maintenance_page_path",
+     "retry_after_seconds"
+    ],
+    "properties": {
+     "network": {
+      "required": [
+       "internal_port"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "profile": {
+      "enum": [
+       "stateful_with_bundled_db"
+      ]
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "db"
+    ],
+    "properties": {
+     "db": {
+      "properties": {
+       "mode": {
+        "const": "bundled"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "profile": {
+      "enum": [
+       "stateless_with_external_db"
+      ]
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "db"
+    ],
+    "properties": {
+     "db": {
+      "properties": {
+       "mode": {
+        "const": "external"
+       }
+      }
+     }
+    },
+    "not": {
+     "anyOf": [
+      {
+       "required": [
+        "volumes"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "profile": {
+      "enum": [
+       "worker_service",
+       "scheduled_job"
+      ]
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "network": {
+      "properties": {
+       "expose": {
+        "const": false
+       }
+      },
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "domains"
+         ]
+        },
+        {
+         "required": [
+          "published_ports"
+         ]
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "profile": {
+      "enum": [
+       "scheduled_job"
+      ]
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "schedule"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,108 @@
+// Package config — базовая конфигурация процесса serve. Секреты (pepper, мастер-ключ) сюда не входят:
+// они читаются из файлов /etc/iqd с правами 0400 (IQD-SEC-009).
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	// DefaultVersion — версия протокола/продукта, видна в get_capabilities (AQ-MCP-014).
+	DefaultVersion = "0.2.0"
+	// MCPSpecPinned — закреплённая ревизия транспортной спецификации MCP (IQD-MCP-001).
+	MCPSpecPinned = "2025-11-25"
+	// MCPSpecOverview — обзор спецификации (2026-07-28), поддерживается как клиентская ревизия.
+	MCPSpecOverview = "2026-07-28"
+)
+
+// Edge — как IQD опубликован наружу (ADR-100).
+type Edge struct {
+	Mode string `json:"mode"` // direct | cloudflare | quick-tunnel | disabled
+	Host string `json:"host"` // внешний hostname (без схемы)
+	URL  string `json:"url,omitempty"`
+}
+
+// Config — то, что serve знает о себе и узле.
+type Config struct {
+	Version   string `json:"version"`
+	DataDir   string `json:"data_dir"`
+	SocketDir string `json:"socket_dir"`
+	Address   string `json:"address"`
+	SQLite    string `json:"sqlite_version"`
+	Edge      Edge   `json:"edge"`
+}
+
+// Load читает `config.json` из dataDir и дополняет значения по умолчанию.
+func Load(dataDir string) (Config, error) {
+	c := Config{
+		Version:   DefaultVersion,
+		DataDir:   dataDir,
+		SocketDir: filepath.Join(dataDir, "run"),
+		Address:   "0.0.0.0:8080",
+		Edge:      Edge{Mode: "disabled"},
+	}
+	raw, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
+	if err == nil {
+		if err := json.Unmarshal(raw, &c); err != nil {
+			return c, fmt.Errorf("config: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return c, err
+	}
+	if c.Edge.URL == "" && c.Edge.Host != "" {
+		c.Edge.URL = "https://" + strings.TrimSpace(c.Edge.Host)
+	}
+	return c, nil
+}
+
+// ResolvePepper читает pepper из переменной IQD_PEPPER_FILE (путь) или IQD_PEPPER (hex).
+// Без pepper ключи агентов не проверяются: serve не запускает MCP (fail-closed, IQD-KEY-002).
+func ResolvePepper() ([]byte, error) {
+	if p := os.Getenv("IQD_PEPPER"); p != "" {
+		return hex.DecodeString(strings.TrimSpace(p))
+	}
+	if p := os.Getenv("IQD_PEPPER_FILE"); p != "" {
+		return ResolvePepperFrom(p)
+	}
+	return nil, fmt.Errorf("pepper не задан (IQD_PEPPER_FILE)")
+}
+
+// ResolvePepperFrom читает pepper из файла (hex, 0400).
+func ResolvePepperFrom(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("pepper: %w", err)
+	}
+	b, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("pepper %s: %w", path, err)
+	}
+	return b, nil
+}
+
+// WriteSecretFile пишет секрет в файл 0400 атомарно (для установщика).
+func WriteSecretFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o400); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// RandomHex — n байт в hex, для генерации pepper/мастер-ключа.
+func RandomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}

@@ -1,0 +1,68 @@
+# Локальный полигон IQDeployMCP (AQ-DEPLOY-008): всё в контейнерах, наружу только loopback.
+# Порт 18880 выбран свободным (18800 занят aq-directory, 18790–18799 — платформенные сервисы).
+# Раскладка (IQD-ARCH-001/002): iqd-serve (без docker.sock, проксирует /mcp и /api/* по UDS) и
+# iqd-executor (docker.sock, ledger, секреты). Общий том ./var/iqd, сокет executor.sock внутри него.
+name: iqdeploymcp
+
+x-iqd: &iqd
+  build:
+    context: .
+    args:
+      VERSION: ${IQD_VERSION:-0.2.0}
+  image: iqd:${IQD_VERSION:-0.2.0}
+  restart: unless-stopped
+  user: "10001:10001"
+  environment:
+    IQD_DATA_DIR: /var/lib/iqd
+    IQD_PEPPER_FILE: /var/lib/iqd/secrets/pepper
+    IQD_LOG_LEVEL: ${IQD_LOG_LEVEL:-info}
+  volumes:
+    - ./var/iqd:/var/lib/iqd
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  mem_limit: 256m
+  cpus: 0.5
+
+services:
+  iqd-executor:
+    <<: *iqd
+    container_name: iqd-executor
+    command: ["executor"]
+    # docker.sock на хосте root:root 0660 — исполнителю нужна группа root (он и так привилегированный
+    # компонент: docker.sock, ledger, секреты; интернета не видит — IQD-ARCH-002).
+    group_add: ["0"]
+    environment:
+      IQD_DATA_DIR: /var/lib/iqd
+      IQD_PEPPER_FILE: /var/lib/iqd/secrets/pepper
+      IQD_LOG_LEVEL: ${IQD_LOG_LEVEL:-info}
+      IQD_DOCKER_SOCK: /var/run/docker.sock
+      IQD_OBSERVE_SECONDS: ${IQD_OBSERVE_SECONDS:-15}
+      IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:?задайте IQD_ADMIN_TOKEN (вход владельца в дашборд)}
+    volumes:
+      - ./var/iqd:/var/lib/iqd
+      - /var/run/docker.sock:/var/run/docker.sock
+    # executor не слушает TCP (IQD-ARCH-002) — только unix-socket внутри тома.
+
+  iqd-serve:
+    <<: *iqd
+    container_name: iqd-serve
+    depends_on:
+      - iqd-executor
+    command: ["serve", "--addr", "0.0.0.0:8080"]
+    environment:
+      IQD_DATA_DIR: /var/lib/iqd
+      IQD_PEPPER_FILE: /var/lib/iqd/secrets/pepper
+      IQD_LOG_LEVEL: ${IQD_LOG_LEVEL:-info}
+      IQD_ADMIN_TOKEN: ${IQD_ADMIN_TOKEN:?задайте IQD_ADMIN_TOKEN (вход владельца в дашборд)}
+    ports:
+      - "127.0.0.1:18880:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

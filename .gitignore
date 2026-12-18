@@ -1,0 +1,25 @@
+# артефакты сборки
+bin/
+dist/
+*.exe
+
+# данные узла — никогда в Git
+var/
+state/
+*.sqlite
+*.sqlite-*
+*.db
+
+# секреты
+.env
+.env.*
+*.key
+*.token
+*.pem
+secrets/
+!secrets/.gitkeep
+
+# локальные заметки
+.DS_Store
+__pycache__/
+*.pyc

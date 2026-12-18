@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IQDeployMCP</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main>
+<header>
+  <h1>IQDeployMCP <span class="tag" id="ver">v…</span></h1>
+  <div class="who" id="who"></div>
+</header>
+
+<section id="login" class="card hidden">
+  <h2>Вход владельца</h2>
+  <p class="muted">Введите токен администратора (переменная <code>IQD_ADMIN_TOKEN</code> на узле).
+     После входа браузер получит защищённую сессию на 12 часов.</p>
+  <form id="login-form">
+    <label>Токен <input type="password" id="login-token" autocomplete="current-password" required></label>
+    <button type="submit">Войти</button>
+    <span class="err" id="login-err"></span>
+  </form>
+</section>
+
+<section id="app" class="hidden">
+  <div class="card">
+    <h2>Подключение</h2>
+    <dl id="conn"></dl>
+  </div>
+
+  <div class="card">
+    <h2>Ключи</h2>
+    <form id="key-form" class="row">
+      <label>Scope <select id="key-scope"></select></label>
+      <label>Срок <select id="key-ttl">
+        <option value="24h">24 часа</option>
+        <option value="720h" selected>30 дней</option>
+        <option value="8760h">1 год</option>
+      </select></label>
+      <button type="submit">Создать ключ</button>
+    </form>
+    <div id="key-secret" class="secret hidden"></div>
+    <table id="keys"><thead><tr><th>key</th><th>scope</th><th>роль</th><th>до</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>Scopes</h2>
+    <form id="scope-form" class="row">
+      <label>Имя <input id="sc-name" placeholder="monitor-all" required></label>
+      <label>Роль <select id="sc-role"><option>monitor</option><option>operator</option></select></label>
+      <label>Продукты <input id="sc-products" placeholder="* или demo-api"></label>
+      <button type="submit">Создать scope</button>
+    </form>
+    <div id="sc-caps" class="caps"></div>
+    <table id="scopes"><thead><tr><th>имя</th><th>роль</th><th>продукты</th><th>caps</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>Аудит</h2>
+    <table id="audit"><thead><tr><th>#</th><th>кто</th><th>что</th><th>цель</th><th>итог</th><th>когда</th></tr></thead><tbody></tbody></table>
+  </div>
+</section>
+<script src="/assets/app.js"></script>
+</body>
+</html>

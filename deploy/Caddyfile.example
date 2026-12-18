@@ -1,0 +1,21 @@
+{
+	admin unix//run/caddy/admin.sock
+}
+
+billing.example.com {
+	@maintenance file {
+		root /srv/iqd/flags
+		try_files /billing-service.on
+	}
+	error @maintenance 503
+
+	reverse_proxy billing-service-r42:8080
+
+	handle_errors 503 {
+		header Retry-After "60"
+		header Cache-Control "no-store"
+		root * /srv/iqd/pages/billing-service
+		rewrite * /maintenance.html
+		file_server
+	}
+}

@@ -1,0 +1,33 @@
+:root{color-scheme:dark light}
+*{box-sizing:border-box}
+body{font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;margin:0;background:#0d1117;color:#e6edf3}
+main{max-width:900px;margin:0 auto;padding:28px 18px 60px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:20px;margin:0}
+h2{font-size:16px;margin:0 0 12px}
+.tag{display:inline-block;padding:2px 8px;border-radius:999px;background:#1f6feb33;color:#79c0ff;font-size:12px}
+.who{color:#8b949e;font-size:13px}
+.card{margin-top:18px;border:1px solid #30363d;border-radius:10px;padding:16px 18px;background:#161b22}
+.muted{color:#8b949e}
+.hidden{display:none}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0}
+dt{color:#8b949e}
+dd{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+a{color:#58a6ff}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+form.row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:end;margin-bottom:12px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#8b949e}
+input,select,button{font:inherit;color:#e6edf3;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:7px 10px}
+button{background:#1f6feb;border-color:#1f6feb;cursor:pointer}
+button:hover{filter:brightness(1.1)}
+button.ghost{background:transparent;border-color:#30363d;color:#e6edf3}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #21262d;vertical-align:top}
+th{color:#8b949e;font-weight:500}
+td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.secret{margin:10px 0;padding:12px;border:1px solid #d29922;border-radius:8px;background:#3d2e00;word-break:break-all}
+.secret .key{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all}
+.caps{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 12px;font-size:13px}
+.caps label{flex-direction:row;align-items:center;gap:5px;color:#e6edf3}
+.err{color:#f85149;font-size:13px}
+.ok{color:#3fb950}

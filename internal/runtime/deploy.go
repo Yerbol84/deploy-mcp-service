@@ -1,0 +1,585 @@
+package runtime
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/aqplatform/iqdeploymcp/internal/docker"
+	"github.com/aqplatform/iqdeploymcp/internal/ledger"
+	"github.com/aqplatform/iqdeploymcp/internal/manifest"
+)
+
+// DeployRequest — параметры выкладки.
+type DeployRequest struct {
+	ProductID      string `json:"product_id"`
+	Environment    string `json:"environment"`
+	ReleaseID      string `json:"release_id"`
+	ActorID        string `json:"-"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+// DeployResult — итог.
+type DeployResult struct {
+	OperationID string `json:"operation_id"`
+	Status      string `json:"status"`
+	Step        string `json:"step,omitempty"`
+}
+
+// RequestHash — стабильный хэш тела запроса для идемпотентности.
+func RequestHash(v any) string {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Release — запись релиза.
+type Release struct {
+	ID       string
+	Product  string
+	Version  string
+	Digest   string
+	Hash     string
+	Manifest manifest.Manifest
+	Created  string
+}
+
+// LoadRelease читает релиз.
+func (e *Engine) LoadRelease(ctx context.Context, id string) (Release, error) {
+	var r Release
+	var raw []byte
+	err := e.L.DB().QueryRowContext(ctx, `SELECT release_id,product_id,version,image_digest,manifest_hash,
+		manifest_json,created_at FROM releases WHERE release_id=?`, id).
+		Scan(&r.ID, &r.Product, &r.Version, &r.Digest, &r.Hash, &raw, &r.Created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ledger.ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(raw, &r.Manifest); err != nil {
+		return r, err
+	}
+	return r, nil
+}
+
+// EnsureEnvironment создаёт окружение, если его нет (ADR-102).
+func (e *Engine) EnsureEnvironment(ctx context.Context, product, env string) error {
+	_, err := e.L.DB().ExecContext(ctx, `INSERT INTO environments(product_id,environment,created_at)
+		VALUES(?,?,?) ON CONFLICT(product_id,environment) DO NOTHING`,
+		product, env, time.Now().UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+// Deploy регистрирует операцию выкладки (синхронно, с проверками scope/продукта) и возвращает её.
+// Шаги выполняет Execute — отдельным вызовом, чтобы MCP-ответ не ждал минуты.
+func (e *Engine) Deploy(ctx context.Context, req DeployRequest) (DeployResult, error) {
+	env := req.Environment
+	if env == "" {
+		env = "production"
+	}
+	if req.ProductID == "" || req.ReleaseID == "" || req.IdempotencyKey == "" {
+		return DeployResult{}, fmt.Errorf("deploy: нужны product_id, release_id, idempotency_key")
+	}
+	reqHash := RequestHash(map[string]string{"product": req.ProductID, "env": env, "release": req.ReleaseID})
+	op, dup, err := e.CreateOperation(ctx, req.ProductID, env, "deploy", req.ActorID, req.IdempotencyKey, reqHash)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	if dup {
+		return DeployResult{OperationID: op.ID, Status: op.Status, Step: op.Step}, nil
+	}
+	// Предварительная проверка релиза — до фоновой работы (ошибки видны сразу агенту).
+	rel, err := e.LoadRelease(ctx, req.ReleaseID)
+	if err != nil || rel.Product != req.ProductID {
+		_ = e.SetOperation(ctx, op.ID, "FAILED_SAFE", "authorize",
+			map[string]string{"code": mcpNotFound, "reason": "релиз не найден у этого продукта"})
+		if err == nil {
+			err = fmt.Errorf("%s: релиз %s не принадлежит %s", mcpNotFound, req.ReleaseID, req.ProductID)
+		}
+		return DeployResult{OperationID: op.ID, Status: "FAILED_SAFE", Step: "authorize"}, err
+	}
+	return DeployResult{OperationID: op.ID, Status: op.Status, Step: op.Step}, nil
+}
+
+// mcpNotFound — код NOT_FOUND без импорта mcp (чтобы не плодить циклы).
+const mcpNotFound = "NOT_FOUND"
+
+// Execute выполняет шаги зарегистрированной операции (в фоне, с собственным таймаутом).
+func (e *Engine) Execute(ctx context.Context, req DeployRequest) (DeployResult, error) {
+	env := req.Environment
+	if env == "" {
+		env = "production"
+	}
+	op, _, err := e.CreateOperation(ctx, req.ProductID, env, "deploy", req.ActorID, req.IdempotencyKey,
+		RequestHash(map[string]string{"product": req.ProductID, "env": env, "release": req.ReleaseID}))
+	if err != nil {
+		return DeployResult{}, err
+	}
+	res, derr := e.deploy(ctx, op, req, env)
+	if derr != nil {
+		code, step := classify(derr)
+		_ = e.SetOperation(ctx, op.ID, code, step, map[string]string{"error": derr.Error()})
+		return DeployResult{OperationID: op.ID, Status: code, Step: step}, derr
+	}
+	return res, nil
+}
+
+// Classify — публичная обёртка над classify.
+func Classify(err error) (string, string) { return classify(err) }
+
+// classify переводит ошибку шага в статус операции.
+func classify(err error) (status, step string) {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "HEALTHCHECK_TIMEOUT"):
+		return "FAILED_SAFE", "health"
+	case strings.Contains(msg, "SECRET_MISSING"):
+		return "FAILED_SAFE", "prepare"
+	case strings.Contains(msg, "APPROVAL_REQUIRED"):
+		return "NEEDS_HUMAN", "approval"
+	default:
+		return "FAILED_SAFE", "runtime"
+	}
+}
+
+func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, env string) (DeployResult, error) {
+	rel, err := e.LoadRelease(ctx, req.ReleaseID)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	if rel.Product != req.ProductID {
+		return DeployResult{}, fmt.Errorf("deploy: релиз принадлежит другому продукту")
+	}
+	m := rel.Manifest
+
+	activeSlot, activeRelease, err := e.ActiveSlot(ctx, req.ProductID, env)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	if activeRelease == rel.ID && activeSlot != "" {
+		// Идемпотентно: уже выложено.
+		_ = e.SetOperation(ctx, op.ID, "SUCCEEDED", "already-active", nil)
+		return DeployResult{OperationID: op.ID, Status: "SUCCEEDED", Step: "already-active"}, nil
+	}
+	candidate := SlotA
+	if activeSlot == SlotA {
+		candidate = SlotB
+	}
+	candName := containerName(req.ProductID, env, candidate)
+	port := ContainerPort(m)
+	published := PortBinding(req.ProductID, candidate)
+	if !m.Network.Expose {
+		published = ""
+	}
+
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "prepare", nil)
+	if err := e.Step(ctx, op.ID, "prepare", func() error {
+		return e.EnsureNetworks(ctx, req.ProductID)
+	}); err != nil {
+		return DeployResult{}, err
+	}
+
+	// Миграции — до запуска кандидата (IQD-DB-002): живучесть между слотами обеспечивают тома.
+	var migrateNote string
+	if stateful(m) {
+		_ = e.SetOperation(ctx, op.ID, "RUNNING", "migrate", nil)
+		note, err := e.prepareDatabase(ctx, op.ID, rel, env)
+		if err != nil {
+			return DeployResult{}, err
+		}
+		migrateNote = note
+	}
+
+	envv, err := e.BuildEnv(ctx, m, nil)
+	if err != nil {
+		_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
+		return DeployResult{}, err
+	}
+	// Идентификация контейнера: слот, релиз, продукт.
+	envv = append(envv, "IQD_RELEASE="+rel.Version, "IQD_ENVIRONMENT="+env, "IQD_SLOT="+string(candidate))
+
+	// Тома: владелец — uid приложения (Docker создаёт том от root, IQD-VOL-002).
+	if err := e.Step(ctx, op.ID, "volumes", func() error {
+		return e.ensureVolumeOwnership(ctx, req.ProductID, env, m)
+	}); err != nil {
+		return DeployResult{}, err
+	}
+
+	// Образ: локально по digest или тянем его (IQD-MAN-003).
+	if err := e.Step(ctx, op.ID, "image", func() error {
+		return e.ensureImage(ctx, m.Artifact.Image, m.Artifact.Digest)
+	}); err != nil {
+		return DeployResult{}, err
+	}
+
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "create", nil)
+	if err := e.Step(ctx, op.ID, "create", func() error {
+		e.RemoveContainerSoft(ctx, candName) // недоделанный кандидат прошлой попытки
+		ports := map[string]string{}
+		if published != "" {
+			ports[fmt.Sprintf("%d/tcp", port)] = published
+		}
+		binds := e.bindsFor(ctx, req.ProductID, env, m)
+		_, err := e.D.CreateContainer(ctx, docker.ContainerSpec{
+			Name:  candName,
+			Image: imageRef(m.Artifact.Image, m.Artifact.Digest),
+			Env:   envv,
+			Labels: map[string]string{
+				"iqd.managed": "true", "iqd.product": req.ProductID, "iqd.environment": env,
+				"iqd.release": rel.ID, "iqd.version": rel.Version, "iqd.slot": string(candidate),
+			},
+			Networks:  []string{edgeNet(req.ProductID), intNet(req.ProductID)},
+			Ports:     ports,
+			CPUs:      m.Resources.CPUs,
+			Memory:    memBytes(m.Resources.MemoryLimit),
+			PidsLimit: m.Resources.PidsLimit,
+			ReadOnly:  false,
+			StopGrace: 30,
+			Binds:     binds,
+			User:      m.AppUser(),
+		})
+		return err
+	}); err != nil {
+		e.RemoveContainerSoft(ctx, candName)
+		return DeployResult{}, err
+	}
+
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "start", nil)
+	if err := e.Step(ctx, op.ID, "start", func() error {
+		return e.D.Start(ctx, candName)
+	}); err != nil {
+		e.RemoveContainerSoft(ctx, candName)
+		return DeployResult{}, err
+	}
+
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "health", nil)
+	if err := e.Step(ctx, op.ID, "health", func() error {
+		return e.WaitHealthy(ctx, candName, m, published)
+	}); err != nil {
+		e.RemoveContainerSoft(ctx, candName)
+		return DeployResult{}, err
+	}
+
+	// Точка невозврата: намерение переключения пишется до переключения (IQD-DEP-003).
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "switch", nil)
+	if err := e.Step(ctx, op.ID, "switch", func() error {
+		return e.switchTo(ctx, req.ProductID, env, rel, candidate, published)
+	}); err != nil {
+		// Переключение не удалось — кандидат не стал активным; старый слот не трогаем.
+		e.RemoveContainerSoft(ctx, candName)
+		return DeployResult{}, err
+	}
+
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "stop_old", nil)
+	if activeSlot != "" {
+		_ = e.Step(ctx, op.ID, "stop_old", func() error {
+			return e.StopOld(ctx, req.ProductID, env, activeSlot)
+		})
+	}
+
+	// Наблюдение после переключения (IQD-DEP-008).
+	observe := 120 * time.Second
+	if v, err := strconv.Atoi(envOr("IQD_OBSERVE_SECONDS", "120")); err == nil {
+		observe = time.Duration(v) * time.Second
+	}
+	if observe > 0 {
+		_ = e.SetOperation(ctx, op.ID, "RUNNING", "observe", nil)
+		_ = e.Step(ctx, op.ID, "observe", func() error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(observe):
+			}
+			ct, err := e.D.Inspect(ctx, candName)
+			if err != nil {
+				return err
+			}
+			if !ct.State.Running {
+				return fmt.Errorf("наблюдение: контейнер остановился")
+			}
+			return nil
+		})
+	}
+
+	if migrateNote != "" {
+		_ = e.Journal(ctx, op.ID, "migrate", "done", map[string]string{"note": migrateNote})
+	}
+	_ = e.SetOperation(ctx, op.ID, "SUCCEEDED", "done", nil)
+	return DeployResult{OperationID: op.ID, Status: "SUCCEEDED", Step: "done"}, nil
+}
+
+func (e *Engine) switchTo(ctx context.Context, product, env string, rel Release, slot Slot, published string) error {
+	tx, err := e.L.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ts := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `UPDATE products SET active_release_id=? WHERE product_id=?`, rel.ID, product); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO edge_state(kind,key,value,updated_at) VALUES('active_slot',?,?,?)
+		ON CONFLICT(kind,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		slotKey(product, env), string(slot), ts); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO edge_state(kind,key,value,updated_at) VALUES('upstream',?,?,?)
+		ON CONFLICT(kind,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		product+"/"+env, containerName(product, env, slot)+":"+fmt.Sprint(ContainerPort(rel.Manifest)), ts); err != nil {
+		return err
+	}
+	if published != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO edge_state(kind,key,value,updated_at) VALUES('published',?,?,?)
+			ON CONFLICT(kind,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+			product+"/"+env, published, ts); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func slotKey(product, env string) string { return product + "/" + env }
+
+// dbDataDir — каталог данных встроенной БД внутри контейнера (монтируется томом iqd_<p>_<env>_db).
+const dbDataDir = "/var/lib/iqd/db"
+
+// bindsFor — тома слота: объявленные в манифесте + том данных встроенной БД.
+// Тома переживают смену слота: данные остаются на диске хоста, владелец uid приложения (IQD-VOL-002).
+func (e *Engine) bindsFor(ctx context.Context, product, env string, m manifest.Manifest) []string {
+	binds := make([]string, 0, len(m.Volumes)+1)
+	for _, v := range m.Volumes {
+		binds = append(binds, e.EnsureVolume(ctx, product, env, v.Name)+":"+v.Target+":rw")
+	}
+	if m.DB != nil && m.DB.Mode == "bundled" && m.DB.Engine == "sqlite" {
+		binds = append(binds, e.EnsureVolume(ctx, product, env, "db")+":"+dbDataDir+":rw")
+	}
+	return binds
+}
+
+// ensureVolumeOwnership выставляет владельца томов продукта под uid приложения.
+func (e *Engine) ensureVolumeOwnership(ctx context.Context, product, env string, m manifest.Manifest) error {
+	names := volumeNames(m)
+	if len(names) == 0 {
+		return nil
+	}
+	ref := imageRef(m.Artifact.Image, m.Artifact.Digest)
+	if _, err := e.D.InspectImage(ctx, ref); err != nil {
+		if err := e.ensureImage(ctx, m.Artifact.Image, m.Artifact.Digest); err != nil {
+			return err
+		}
+	}
+	uid, gid := "65534", "65534"
+	if u, g, ok := strings.Cut(m.AppUser(), ":"); ok {
+		uid, gid = u, g
+	}
+	for _, n := range names {
+		vol := e.EnsureVolume(ctx, product, env, n)
+		name := fmt.Sprintf("iqd-initvol-%s-%s-%s", product, env, n)
+		e.RemoveContainerSoft(ctx, name)
+		spec := docker.ContainerSpec{
+			Name: name, Image: ref, User: "0:0",
+			Entrypoint: []string{"sh", "-c", "chown -R " + uid + ":" + gid + " /mnt && chmod 0775 /mnt"},
+			Binds:      []string{vol + ":/mnt:rw"},
+			OneShot:    true,
+			Labels:     map[string]string{"iqd.managed": "true", "iqd.product": product, "iqd.role": "initvol"},
+		}
+		if _, err := e.D.CreateContainer(ctx, spec); err != nil {
+			return err
+		}
+		if err := e.D.Start(ctx, name); err != nil {
+			e.RemoveContainerSoft(ctx, name)
+			return err
+		}
+		for i := 0; i < 40; i++ {
+			ct, err := e.D.Inspect(ctx, name)
+			if err == nil && !ct.State.Running {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				e.RemoveContainerSoft(ctx, name)
+				return ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		e.RemoveContainerSoft(ctx, name)
+	}
+	return nil
+}
+
+// imageRef — ссылка на образ по digest.
+func imageRef(image, digest string) string { return image + "@" + digest }
+
+// ensureImage проверяет наличие образа по ссылке с digest и при отсутствии тянет его.
+func (e *Engine) ensureImage(ctx context.Context, image, digest string) error {
+	ref := imageRef(image, digest)
+	if _, err := e.D.InspectImage(ctx, ref); err == nil {
+		return nil
+	} else if !docker.IsNotFound(err) {
+		return err
+	}
+	if err := e.D.Pull(ctx, ref); err != nil {
+		return fmt.Errorf("ARTIFACT_MISSING: %w", err)
+	}
+	return nil
+}
+
+// PreviousRelease — самый свежий релиз продукта, отличный от активного (IQD-DEP-009).
+func (e *Engine) PreviousRelease(ctx context.Context, product string) (string, error) {
+	var exists int
+	if err := e.L.DB().QueryRowContext(ctx, `SELECT count(*) FROM products WHERE product_id=?`, product).
+		Scan(&exists); err != nil {
+		return "", err
+	}
+	if exists == 0 {
+		return "", ErrProductNotFound
+	}
+	var prev string
+	err := e.L.DB().QueryRowContext(ctx, `SELECT r.release_id FROM releases r
+		JOIN products p ON p.product_id=r.product_id
+		WHERE r.product_id=? AND r.release_id<>coalesce(p.active_release_id,'')
+		ORDER BY r.created_at DESC LIMIT 1`, product).Scan(&prev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("нет предыдущего релиза")
+	}
+	return prev, err
+}
+
+// StackStatus — состояние продуктов и контейнеров.
+func (e *Engine) StackStatus(ctx context.Context) ([]map[string]any, error) {
+	rows, err := e.L.DB().QueryContext(ctx, `SELECT p.product_id,p.profile,p.deploy_policy,p.frozen,
+		coalesce(p.active_release_id,''),coalesce(r.version,''),coalesce(e.environment,'production'),
+		coalesce(e.domain,'')
+		FROM products p
+		LEFT JOIN releases r ON r.release_id=p.active_release_id
+		LEFT JOIN environments e ON e.product_id=p.product_id AND e.environment='production'
+		ORDER BY p.product_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var product, profile, policy, release, version, environment, domain string
+		var frozen int
+		if err := rows.Scan(&product, &profile, &policy, &frozen, &release, &version, &environment, &domain); err != nil {
+			return nil, err
+		}
+		item := map[string]any{
+			"product_id": product, "profile": profile, "deploy_policy": policy, "frozen": frozen == 1,
+			"active_release_id": release, "version": version, "environment": environment, "domain": domain,
+			"containers": e.containersOf(ctx, product),
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (e *Engine) containersOf(ctx context.Context, product string) []map[string]any {
+	list, err := e.D.List(ctx, map[string]string{"iqd.product": product})
+	if err != nil {
+		return []map[string]any{{"error": "docker недоступен"}}
+	}
+	var out []map[string]any
+	for _, c := range list {
+		st := c.State.Status
+		out = append(out, map[string]any{
+			"name": strings.TrimPrefix(c.Name, "/"), "status": st, "running": c.State.Running,
+			"slot": c.Config.Labels["iqd.slot"], "version": c.Config.Labels["iqd.version"],
+			"image": c.Config.Image,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i]["name"].(string) < out[j]["name"].(string) })
+	return out
+}
+
+// Logs читает логи активного контейнера, маскирует секреты и помечает untrusted (IQD-SEC-011/012).
+func (e *Engine) Logs(ctx context.Context, product, env string, tail int) (string, error) {
+	if tail <= 0 || tail > 500 {
+		tail = 200
+	}
+	slot, _, err := e.ActiveSlot(ctx, product, env)
+	if err != nil || slot == "" {
+		return "", fmt.Errorf("NOT_FOUND: у продукта нет активного контейнера")
+	}
+	raw, err := e.D.Logs(ctx, containerName(product, env, slot), tail, 1<<20)
+	if err != nil {
+		return "", err
+	}
+	return maskSecrets(ctx, e, product, string(raw)), nil
+}
+
+// maskSecrets — второй эшелон (IQD-SEC-011); значения секретов продукта заменяются.
+func maskSecrets(ctx context.Context, e *Engine, product string, text string) string {
+	rows, err := e.L.DB().QueryContext(ctx, `SELECT ref,version FROM secrets WHERE ref LIKE ? AND revoked_at IS NULL`,
+		product+"/%")
+	if err != nil {
+		return text
+	}
+	// Сначала снимаем строки, потом расшифровываем: нельзя держать открытый курсор
+	// на той же базе, пока идёт другой запрос (одно соединение).
+	defer rows.Close()
+	type sv struct {
+		ref string
+		ver int
+	}
+	var list []sv
+	for rows.Next() {
+		var x sv
+		if err := rows.Scan(&x.ref, &x.ver); err != nil {
+			continue
+		}
+		list = append(list, x)
+	}
+	_ = rows.Err()
+	for _, x := range list {
+		if val, err := e.S.Get(ctx, x.ref, x.ver); err == nil && len(val) >= 6 {
+			text = strings.ReplaceAll(text, val, "«redacted:"+x.ref+"»")
+		}
+	}
+	return genericMask(text)
+}
+
+var (
+	reBearer = regexp.MustCompile(`(?i)(authorization:\s*bearer\s+)[A-Za-z0-9._~+/=-]{12,}`)
+	reKeyish = regexp.MustCompile(`\b(iqd_mcp_[a-z]+_[a-z0-9]{10}_[a-f0-9]{64})\b`)
+)
+
+func genericMask(s string) string {
+	s = reBearer.ReplaceAllString(s, "${1}«redacted»")
+	return reKeyish.ReplaceAllString(s, "«redacted:key»")
+}
+
+func memBytes(s string) int64 {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	mult := int64(1)
+	switch {
+	case strings.HasSuffix(s, "G"):
+		mult, s = 1<<30, strings.TrimSuffix(s, "G")
+	case strings.HasSuffix(s, "M"):
+		mult, s = 1<<20, strings.TrimSuffix(s, "M")
+	case strings.HasSuffix(s, "K"):
+		mult, s = 1<<10, strings.TrimSuffix(s, "K")
+	}
+	var n int64
+	fmt.Sscan(s, &n)
+	return n * mult
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
