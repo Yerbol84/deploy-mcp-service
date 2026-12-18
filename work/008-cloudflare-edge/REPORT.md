@@ -50,3 +50,16 @@
   остаётся описанным, но не выбран в мастере.
 - Quick tunnel «best-effort»: URL меняется при рестарте контейнера edge — это честно указано в CLI
   и в `get_capabilities` (после ворка 009).
+
+## Дополнение (проверка на контейнерном полигоне)
+
+- `iqd cli edge quick` из `iqd-executor` поднял `cloudflared` (host network) и выдал
+  `https://<random>.trycloudflare.com`.
+- Через туннель: `POST /mcp` с ключом → `200 application/json` (`get_stack_status`), без ключа →
+  `401 application/json`, `cache-control: no-store`, **без redirect/Location** (не «выкидывает на
+  страницы Cloudflare»).
+- Нюанс host network: `--url` должен указывать на опубликованный порт serve
+  (`IQD_SERVE_URL=http://127.0.0.1:18880` в container-раскладке), иначе `iqd-serve:8080` не резолвится
+  из host-сети. Для сервера с прямым `IQD_SERVE_URL` это не требуется.
+- `edge off` останавливает `iqd-edge` и очищает состояние; serve перезапускается, чтобы перечитать
+  edge из ledger.
