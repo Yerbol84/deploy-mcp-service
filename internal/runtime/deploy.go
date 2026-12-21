@@ -109,6 +109,11 @@ func (e *Engine) Deploy(ctx context.Context, req DeployRequest) (DeployResult, e
 		}
 		return DeployResult{OperationID: op.ID, Status: "FAILED_SAFE", Step: "authorize"}, err
 	}
+	if err := e.CheckGrants(ctx, rel.Manifest); err != nil {
+		_ = e.SetOperation(ctx, op.ID, "NEEDS_HUMAN", "authorize",
+			map[string]string{"code": "GRANT_REQUIRED", "reason": err.Error()})
+		return DeployResult{OperationID: op.ID, Status: "NEEDS_HUMAN", Step: "authorize"}, err
+	}
 	return DeployResult{OperationID: op.ID, Status: op.Status, Step: op.Step}, nil
 }
 
@@ -146,6 +151,8 @@ func classify(err error) (status, step string) {
 		return "FAILED_SAFE", "health"
 	case strings.Contains(msg, "SECRET_MISSING"):
 		return "FAILED_SAFE", "prepare"
+	case strings.Contains(msg, "GRANT_REQUIRED"):
+		return "NEEDS_HUMAN", "authorize"
 	case strings.Contains(msg, "APPROVAL_REQUIRED"):
 		return "NEEDS_HUMAN", "approval"
 	default:
@@ -192,6 +199,11 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		published = ""
 	}
 
+	// Гранты проверяются и в фоне: администратор мог отозвать грант между регистрацией и выкладкой.
+	if err := e.CheckGrants(ctx, m); err != nil {
+		return DeployResult{}, err
+	}
+
 	_ = e.SetOperation(ctx, op.ID, "RUNNING", "prepare", nil)
 	if err := e.Step(ctx, op.ID, "prepare", func() error {
 		return e.EnsureNetworks(ctx, req.ProductID)
@@ -199,15 +211,14 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		return DeployResult{}, err
 	}
 
-	// Миграции — до запуска кандидата (IQD-DB-002): живучесть между слотами обеспечивают тома.
-	var migrateNote string
-	if stateful(m) {
-		_ = e.SetOperation(ctx, op.ID, "RUNNING", "migrate", nil)
-		note, err := e.prepareDatabase(ctx, op.ID, rel, env)
-		if err != nil {
+	// Встроенная PostgreSQL: контейнер и роли создаются до миграций (ворк 014, IQD-MAN-009).
+	if m.DB != nil && m.DB.Mode == "bundled" && m.DB.Engine == "postgres" {
+		_ = e.SetOperation(ctx, op.ID, "RUNNING", "database", nil)
+		if err := e.Step(ctx, op.ID, "database", func() error {
+			return e.ensureBundledPostgres(ctx, req.ProductID, env, m)
+		}); err != nil {
 			return DeployResult{}, err
 		}
-		migrateNote = note
 	}
 
 	// Версии секретов фиксируются на операцию (IQD-SEC-010): повтор/откат используют те же
@@ -217,10 +228,33 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
 		return DeployResult{}, err
 	}
+	var dbe dbEnv
+	if m.DB != nil {
+		dbe, err = e.dbURLs(ctx, req.ProductID, env, m, pins)
+		if err != nil {
+			_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
+			return DeployResult{}, err
+		}
+	}
+
+	// Миграции — до запуска кандидата (IQD-DB-002): живучесть между слотами обеспечивают тома.
+	var migrateNote string
+	if shouldMigrate(m) {
+		_ = e.SetOperation(ctx, op.ID, "RUNNING", "migrate", nil)
+		note, err := e.prepareDatabase(ctx, op.ID, rel, env, pins, dbe)
+		if err != nil {
+			return DeployResult{}, err
+		}
+		migrateNote = note
+	}
+
 	envv, err := e.BuildEnvPinned(ctx, m, nil, pins)
 	if err != nil {
 		_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
 		return DeployResult{}, err
+	}
+	if m.DB != nil && m.DB.URLEnv != "" && dbe.AppURL != "" {
+		envv = append(envv, m.DB.URLEnv+"="+dbe.AppURL)
 	}
 	// Идентификация контейнера: слот, релиз, продукт.
 	envv = append(envv, "IQD_RELEASE="+rel.Version, "IQD_ENVIRONMENT="+env, "IQD_SLOT="+string(candidate))
@@ -239,6 +273,15 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		return DeployResult{}, err
 	}
 
+	// Страница техработ из артефакта (IQD-MNT-004): если объявлена или есть домены.
+	if m.MaintenancePage != "" || len(m.Network.Domains) > 0 {
+		if err := e.Step(ctx, op.ID, "maintenance_page", func() error {
+			return e.EnsureMaintenancePage(ctx, req.ProductID, imageRef(m.Artifact.Image, m.Artifact.Digest), m.MaintenancePage)
+		}); err != nil {
+			return DeployResult{}, err
+		}
+	}
+
 	_ = e.SetOperation(ctx, op.ID, "RUNNING", "create", nil)
 	if err := e.Step(ctx, op.ID, "create", func() error {
 		e.RemoveContainerSoft(ctx, candName) // недоделанный кандидат прошлой попытки
@@ -255,15 +298,17 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 				"iqd.managed": "true", "iqd.product": req.ProductID, "iqd.environment": env,
 				"iqd.release": rel.ID, "iqd.version": rel.Version, "iqd.slot": string(candidate),
 			},
-			Networks:  []string{edgeNet(req.ProductID), intNet(req.ProductID)},
-			Ports:     ports,
-			CPUs:      m.Resources.CPUs,
-			Memory:    memBytes(m.Resources.MemoryLimit),
-			PidsLimit: m.Resources.PidsLimit,
-			ReadOnly:  false,
-			StopGrace: 30,
-			Binds:     binds,
-			User:      m.AppUser(),
+			Networks:          []string{edgeNet(req.ProductID), intNet(req.ProductID)},
+			Aliases:           map[string][]string{edgeNet(req.ProductID): {req.ProductID}},
+			Ports:             ports,
+			CPUs:              m.Resources.CPUs,
+			Memory:            memBytes(m.Resources.MemoryLimit),
+			MemoryReservation: memBytes(m.Resources.MemoryRes),
+			PidsLimit:         m.Resources.PidsLimit,
+			ReadOnly:          false,
+			StopGrace:         30,
+			Binds:             binds,
+			User:              m.AppUser(),
 		})
 		return err
 	}); err != nil {
@@ -273,7 +318,11 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 
 	_ = e.SetOperation(ctx, op.ID, "RUNNING", "start", nil)
 	if err := e.Step(ctx, op.ID, "start", func() error {
-		return e.D.Start(ctx, candName)
+		if err := e.D.Start(ctx, candName); err != nil {
+			return err
+		}
+		// Потребитель подключается к edge-сети каждого провайдера по гранту (IQD-NET-007).
+		return e.connectDependencyNetworks(ctx, candName, m)
 	}); err != nil {
 		e.RemoveContainerSoft(ctx, candName)
 		return DeployResult{}, err
@@ -294,6 +343,14 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 	}); err != nil {
 		// Переключение не удалось — кандидат не стал активным; старый слот не трогаем.
 		e.RemoveContainerSoft(ctx, candName)
+		return DeployResult{}, err
+	}
+
+	// Caddyfile перегенерируется из ledger и применяется после каждого успешного switchTo.
+	_ = e.SetOperation(ctx, op.ID, "RUNNING", "ingress", nil)
+	if err := e.Step(ctx, op.ID, "ingress", func() error {
+		return e.SyncIngress(ctx)
+	}); err != nil {
 		return DeployResult{}, err
 	}
 
@@ -386,22 +443,16 @@ func (e *Engine) bindsFor(ctx context.Context, product, env string, m manifest.M
 // secretRotated отвечает, появилась ли новая действующая версия секрета для манифеста
 // относительно версий, зафиксированных последней успешной операцией выкладки продукта.
 func (e *Engine) secretRotated(ctx context.Context, product, env string, m manifest.Manifest) (bool, error) {
-	if len(m.Env) == 0 {
-		return false, nil
-	}
-	for _, v := range m.Env {
-		if v.SecretRef == "" {
-			continue
-		}
+	for _, ref := range secretRefsOf(m) {
 		// Версия, которой реально выложен продукт: пин последней успешной выкладки с этим ref.
 		var pinned int
 		if err := e.L.DB().QueryRowContext(ctx, `SELECT os.version FROM operation_secrets os
 			JOIN operations o ON o.operation_id = os.operation_id
 			WHERE o.product_id=? AND o.environment=? AND o.kind='deploy' AND o.status='SUCCEEDED'
-			  AND os.ref=? ORDER BY o.updated_at DESC LIMIT 1`, product, env, v.SecretRef).Scan(&pinned); err != nil {
+			  AND os.ref=? ORDER BY o.updated_at DESC LIMIT 1`, product, env, ref).Scan(&pinned); err != nil {
 			continue
 		}
-		latest, err := e.S.Latest(ctx, v.SecretRef)
+		latest, err := e.S.Latest(ctx, ref)
 		if err != nil {
 			continue
 		}
@@ -412,35 +463,67 @@ func (e *Engine) secretRotated(ctx context.Context, product, env string, m manif
 	return false, nil
 }
 
+// secretRefsOf — refs, версии которых фиксируются на операцию: env-секреты + внешний db_url.
+func secretRefsOf(m manifest.Manifest) []string {
+	seen := map[string]bool{}
+	var refs []string
+	add := func(ref string) {
+		if ref != "" && !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	}
+	for _, v := range m.Env {
+		add(v.SecretRef)
+	}
+	if m.DB != nil && m.DB.Mode == "external" {
+		add(m.ProductID + "/db_url")
+	}
+	return refs
+}
+
 // pinSecrets фиксирует версии секретов операции: первый вызов записывает latest, последующие
 // берут сохранённые (идемпотентно; отзыв версии делает Get ошибкой → откат на неё блокируется).
 func (e *Engine) pinSecrets(ctx context.Context, opID string, m manifest.Manifest) (map[string]int, error) {
 	pins := map[string]int{}
-	for _, v := range m.Env {
-		if v.SecretRef == "" {
-			continue
-		}
+	for _, ref := range secretRefsOf(m) {
 		var ver int
 		err := e.L.DB().QueryRowContext(ctx, `SELECT version FROM operation_secrets WHERE operation_id=? AND ref=?`,
-			opID, v.SecretRef).Scan(&ver)
+			opID, ref).Scan(&ver)
 		if err == nil {
-			pins[v.SecretRef] = ver
+			pins[ref] = ver
 			continue
 		}
-		ver, err = e.S.Latest(ctx, v.SecretRef)
+		ver, err = e.S.Latest(ctx, ref)
 		if err != nil {
 			if errors.Is(err, ledger.ErrNotFound) {
-				return nil, fmt.Errorf("SECRET_MISSING: %s", v.SecretRef)
+				return nil, fmt.Errorf("SECRET_MISSING: %s", ref)
 			}
 			return nil, err
 		}
 		if _, err := e.L.DB().ExecContext(ctx, `INSERT OR IGNORE INTO operation_secrets(operation_id,ref,version)
-			VALUES(?,?,?)`, opID, v.SecretRef, ver); err != nil {
+			VALUES(?,?,?)`, opID, ref, ver); err != nil {
 			return nil, err
 		}
-		pins[v.SecretRef] = ver
+		pins[ref] = ver
 	}
 	return pins, nil
+}
+
+// connectDependencyNetworks подключает контейнер потребителя к edge-сети провайдера
+// для каждой объявленной зависимости (грант проверен до начала выкладки, IQD-NET-007).
+func (e *Engine) connectDependencyNetworks(ctx context.Context, container string, m manifest.Manifest) error {
+	for _, dep := range m.Network.DependsOn {
+		netName := edgeNet(dep.Product)
+		if err := e.D.EnsureNetwork(ctx, docker.NetworkSpec{Name: netName,
+			Labels: map[string]string{"iqd.managed": "true", "iqd.product": dep.Product}}); err != nil {
+			return err
+		}
+		if err := e.D.ConnectNetwork(ctx, netName, container); err != nil {
+			return fmt.Errorf("runtime: подключение к сети %s: %w", netName, err)
+		}
+	}
+	return nil
 }
 
 // ensureVolumeOwnership выставляет владельца томов продукта под uid приложения.

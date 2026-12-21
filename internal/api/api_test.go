@@ -39,7 +39,7 @@ func newFixture(t *testing.T) fixture {
 	t.Cleanup(func() { l.Close() })
 	pepper := []byte("pepper-pepper-pepper-pepper-1234")
 	scopeID, err := auth.CreateScope(ctx, l, "op", "operator", []byte(`["*"]`), []byte(`["*"]`),
-		[]byte(`["logs:read","deploy:execute"]`), "test")
+		[]byte(`["logs:read","deploy:execute","release:register"]`), "test")
 	if err != nil {
 		t.Fatal(err)
 	}

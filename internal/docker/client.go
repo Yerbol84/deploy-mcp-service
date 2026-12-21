@@ -4,6 +4,7 @@
 package docker
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
+	"sort"
 	"strings"
 	"time"
 )
@@ -34,6 +37,11 @@ func NewUnix(socket string) *Client {
 		IdleConnTimeout: 30 * time.Second,
 	}
 	return &Client{http: &http.Client{Transport: tr, Timeout: 0}, base: "http://docker"}
+}
+
+// NewHTTP создаёт клиент к TCP-эндпоинту Engine API (тесты/удалённый docker).
+func NewHTTP(base string) *Client {
+	return &Client{http: &http.Client{Timeout: 0}, base: strings.TrimRight(base, "/")}
 }
 
 // APIError — ошибка Engine API.
@@ -161,15 +169,18 @@ type ContainerSpec struct {
 	Entrypoint []string
 	Labels     map[string]string
 	Networks   []string
-	Ports      map[string]string // "8080/tcp" -> "127.0.0.1:18001"
-	CPUs       float64
-	Memory     int64
-	PidsLimit  int64
-	ReadOnly   bool
-	User       string
-	StopSignal string
-	StopGrace  int
-	WorkingDir string
+	// Aliases — DNS-алиасы на сетях: network -> [alias] (Docker EndpointsConfig.Aliases).
+	Aliases           map[string][]string
+	Ports             map[string]string // "8080/tcp" -> "127.0.0.1:18001"
+	CPUs              float64
+	Memory            int64
+	MemoryReservation int64
+	PidsLimit         int64
+	ReadOnly          bool
+	User              string
+	StopSignal        string
+	StopGrace         int
+	WorkingDir        string
 	// Binds — тома: "volume-name:/в/контейнере" или "/ход:путь:/в/контейнере" (данные IQD: 0750, владелец uid приложения).
 	Binds []string
 	// OneShot — разовый контейнер (мигратор, init): без restart-политики.
@@ -219,17 +230,18 @@ func (c *Client) CreateContainer(ctx context.Context, s ContainerSpec) (string, 
 		"Env":    s.Env,
 		"Labels": s.Labels,
 		"HostConfig": map[string]any{
-			"PortBindings":   bindings,
-			"ReadonlyRootfs": s.ReadOnly,
-			"SecurityOpt":    []string{"no-new-privileges:true"},
-			"CapDrop":        []string{"ALL"},
-			"PidsLimit":      s.PidsLimit,
-			"Memory":         s.Memory,
-			"NanoCpus":       int64(s.CPUs * 1e9),
-			"RestartPolicy":  restartPolicy(s.OneShot),
-			"StopSignal":     s.StopSignal,
-			"StopTimeout":    s.StopGrace,
-			"Binds":          s.Binds,
+			"PortBindings":      bindings,
+			"ReadonlyRootfs":    s.ReadOnly,
+			"SecurityOpt":       []string{"no-new-privileges:true"},
+			"CapDrop":           []string{"ALL"},
+			"PidsLimit":         s.PidsLimit,
+			"Memory":            s.Memory,
+			"MemoryReservation": s.MemoryReservation,
+			"NanoCpus":          int64(s.CPUs * 1e9),
+			"RestartPolicy":     restartPolicy(s.OneShot),
+			"StopSignal":        s.StopSignal,
+			"StopTimeout":       s.StopGrace,
+			"Binds":             s.Binds,
 		},
 	}
 	if len(s.Cmd) > 0 {
@@ -250,8 +262,12 @@ func (c *Client) CreateContainer(ctx context.Context, s ContainerSpec) (string, 
 	if s.HostNetwork {
 		body["HostConfig"].(map[string]any)["NetworkMode"] = "host"
 	} else if len(s.Networks) > 0 {
+		ep := map[string]any{}
+		if al := s.Aliases[s.Networks[0]]; len(al) > 0 {
+			ep["Aliases"] = al
+		}
 		body["NetworkingConfig"] = map[string]any{
-			"EndpointsConfig": map[string]any{s.Networks[0]: map[string]any{}},
+			"EndpointsConfig": map[string]any{s.Networks[0]: ep},
 		}
 	}
 	var res struct {
@@ -394,6 +410,122 @@ func Demux(b []byte) []byte {
 		return b
 	}
 	return out
+}
+
+// Exec запускает команду в контейнере (Docker exec) и возвращает stdout/stderr и код выхода.
+// Секреты передаются через env, не через argv (IQD-SEC-009).
+func (c *Client) Exec(ctx context.Context, container string, cmd, env []string) (string, int, error) {
+	body := map[string]any{"AttachStdout": true, "AttachStderr": true, "Cmd": cmd}
+	if len(env) > 0 {
+		body["Env"] = env
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(container)+"/exec", body, &created); err != nil {
+		return "", -1, err
+	}
+	startBody := map[string]any{"Detach": false, "Tty": false}
+	raw, _ := json.Marshal(startBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/exec/"+url.PathEscape(created.ID)+"/start", bytes.NewReader(raw))
+	if err != nil {
+		return "", -1, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", -1, fmt.Errorf("docker: exec start: %w", err)
+	}
+	out, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return "", -1, &APIError{Status: resp.StatusCode, Body: string(out)}
+	}
+	if readErr != nil {
+		return "", -1, readErr
+	}
+	var info struct {
+		ExitCode int  `json:"ExitCode"`
+		Running  bool `json:"Running"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil, &info); err != nil {
+		return string(Demux(out)), -1, err
+	}
+	return string(Demux(out)), info.ExitCode, nil
+}
+
+// CopyToContainer копирует файлы в контейнер через Engine API (PUT /containers/{id}/archive).
+// Ключи files — пути относительно destDir; путь с завершающим "/" создаёт каталог.
+// Не зависит от путей хоста: работает и когда executor сам запущен в контейнере.
+func (c *Client) CopyToContainer(ctx context.Context, container, destDir string, files map[string][]byte) error {
+	if len(files) == 0 {
+		return nil
+	}
+	dirs := map[string]bool{}
+	entries := map[string][]byte{}
+	for name, data := range files {
+		clean := strings.TrimPrefix(path.Clean("/"+name), "/")
+		if clean == "" || clean == "." {
+			return fmt.Errorf("docker: некорректный путь в архиве %q", name)
+		}
+		if strings.HasSuffix(name, "/") {
+			dirs[clean] = true
+			continue
+		}
+		entries[clean] = data
+		// Родительские каталоги добавляем явно, чтобы распаковка не зависела от прав.
+		for dir := path.Dir(clean); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			dirs[dir] = true
+		}
+	}
+	names := make([]string, 0, len(dirs)+len(entries))
+	for d := range dirs {
+		names = append(names, d+"/")
+	}
+	for f := range entries {
+		names = append(names, f)
+	}
+	sort.Strings(names)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, n := range names {
+		if strings.HasSuffix(n, "/") {
+			hdr := &tar.Header{Name: n, Mode: 0o755, Typeflag: tar.TypeDir, ModTime: time.Unix(0, 0)}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			continue
+		}
+		data := entries[n]
+		hdr := &tar.Header{Name: n, Mode: 0o644, Size: int64(len(data)), Typeflag: tar.TypeReg, ModTime: time.Unix(0, 0)}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	q := url.Values{"path": {destDir}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut,
+		c.base+"/containers/"+url.PathEscape(container)+"/archive?"+q.Encode(), bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("docker: copy to %s: %w", container, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		return &APIError{Status: resp.StatusCode, Body: string(b)}
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return nil
 }
 
 // NetworkSpec — сеть продукта.

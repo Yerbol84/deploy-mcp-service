@@ -21,6 +21,7 @@ var (
 	digestRe = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	envRe    = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,127}$`)
 	secretRe = regexp.MustCompile(`^[a-z0-9][a-z0-9/_-]{0,127}$`)
+	domainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 )
 
 // Manifest — контракт приложения.
@@ -80,10 +81,24 @@ type Health struct {
 
 // Network — сеть приложения.
 type Network struct {
-	InternalPort int      `json:"internal_port"`
-	Expose       bool     `json:"expose"`
-	Egress       string   `json:"egress"`
-	Domains      []string `json:"domains,omitempty"`
+	InternalPort   int             `json:"internal_port"`
+	Expose         bool            `json:"expose"`
+	Egress         string          `json:"egress"`
+	Domains        []string        `json:"domains,omitempty"`
+	DependsOn      []Dependency    `json:"depends_on,omitempty"`
+	PublishedPorts []PublishedPort `json:"published_ports,omitempty"`
+}
+
+// Dependency — зависимость продукта от другого продукта (требует гранта admin, IQD-NET-007).
+type Dependency struct {
+	Product string `json:"product"`
+	Port    int    `json:"port"`
+}
+
+// PublishedPort — внешний порт (этап 2; принимается схемой, требует гранта port).
+type PublishedPort struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
 }
 
 // Volume — том.
@@ -96,24 +111,26 @@ type Volume struct {
 
 // DB — база.
 type DB struct {
-	Mode                 string   `json:"mode"` // bundled | external
-	Engine               string   `json:"engine"`
-	EngineVersion        string   `json:"engine_version,omitempty"`
-	URLEnv               string   `json:"url_env"`
-	MigratorURLEnv       string   `json:"migrator_url_env,omitempty"`
-	Lifecycle            string   `json:"lifecycle,omitempty"` // runner | app
-	Files                string   `json:"files,omitempty"`
-	RunnerImage          string   `json:"runner_image,omitempty"`
-	RunnerDigest         string   `json:"runner_digest,omitempty"`
-	TargetVersion        int      `json:"target_version"`
-	MinCompatibleVersion int      `json:"min_compatible_version"`
-	BackwardCompatible   bool     `json:"backward_compatible"`
-	MigrateCommand       []string `json:"migrate_command,omitempty"`
-	MigrateArgs          []string `json:"migrate_args,omitempty"`
-	StatusCommand        []string `json:"status_command,omitempty"`
-	MigrationsDir        string   `json:"migrations_dir,omitempty"`
-	TimeoutSeconds       int      `json:"timeout_seconds,omitempty"`
-	LockTimeoutMS        int      `json:"lock_timeout_ms,omitempty"`
+	Mode                 string    `json:"mode"` // bundled | external
+	Engine               string    `json:"engine"`
+	EngineVersion        string    `json:"engine_version,omitempty"`
+	Image                string    `json:"image,omitempty"` // образ bundled БД (postgres:16-alpine по умолчанию)
+	Resources            *Resource `json:"resources,omitempty"`
+	URLEnv               string    `json:"url_env"`
+	MigratorURLEnv       string    `json:"migrator_url_env,omitempty"`
+	Lifecycle            string    `json:"lifecycle,omitempty"` // runner | app
+	Files                string    `json:"files,omitempty"`
+	RunnerImage          string    `json:"runner_image,omitempty"`
+	RunnerDigest         string    `json:"runner_digest,omitempty"`
+	TargetVersion        int       `json:"target_version"`
+	MinCompatibleVersion int       `json:"min_compatible_version"`
+	BackwardCompatible   bool      `json:"backward_compatible"`
+	MigrateCommand       []string  `json:"migrate_command,omitempty"`
+	MigrateArgs          []string  `json:"migrate_args,omitempty"`
+	StatusCommand        []string  `json:"status_command,omitempty"`
+	MigrationsDir        string    `json:"migrations_dir,omitempty"`
+	TimeoutSeconds       int       `json:"timeout_seconds,omitempty"`
+	LockTimeoutMS        int       `json:"lock_timeout_ms,omitempty"`
 }
 
 // Process — дополнительный процесс.
@@ -238,6 +255,44 @@ func Validate(m Manifest) []Error {
 	if m.Network.Egress != "none" && m.Network.Egress != "internet" {
 		add("MANIFEST_INVALID", "network.egress", "egress: none | internet", "IQD-NET-005")
 	}
+	seenDomains := map[string]bool{}
+	for i, d := range m.Network.Domains {
+		f := fmt.Sprintf("network.domains[%d]", i)
+		if len(d) > 253 || !domainRe.MatchString(d) {
+			add("MANIFEST_INVALID", f, "некорректный hostname", "IQD-MAN-004")
+		}
+		if seenDomains[d] {
+			add("MANIFEST_INVALID", f, "дубликат домена "+d, "IQD-MAN-001")
+		}
+		seenDomains[d] = true
+	}
+	seenDeps := map[string]bool{}
+	for i, dep := range m.Network.DependsOn {
+		f := fmt.Sprintf("network.depends_on[%d]", i)
+		if !nameRe.MatchString(dep.Product) {
+			add("MANIFEST_INVALID", f+".product", "некорректный product", "IQD-MAN-004")
+		}
+		if dep.Product == m.ProductID {
+			add("MANIFEST_INVALID", f+".product", "зависимость от самого себя запрещена", "IQD-NET-007")
+		}
+		if dep.Port < 1 || dep.Port > 65535 {
+			add("MANIFEST_INVALID", f+".port", "порт 1..65535", "IQD-MAN-001")
+		}
+		key := fmt.Sprintf("%s:%d", dep.Product, dep.Port)
+		if seenDeps[key] {
+			add("MANIFEST_INVALID", f, "дубликат зависимости "+key, "IQD-MAN-001")
+		}
+		seenDeps[key] = true
+	}
+	for i, pp := range m.Network.PublishedPorts {
+		f := fmt.Sprintf("network.published_ports[%d]", i)
+		if pp.Port < 1024 || pp.Port > 65535 {
+			add("MANIFEST_INVALID", f+".port", "порт 1024..65535", "IQD-NET-001")
+		}
+		if pp.Protocol != "tcp" && pp.Protocol != "udp" {
+			add("MANIFEST_INVALID", f+".protocol", "протокол tcp | udp", "IQD-MAN-001")
+		}
+	}
 	if m.DB != nil {
 		if m.DB.Mode != "bundled" && m.DB.Mode != "external" {
 			add("MANIFEST_INVALID", "db.mode", "bundled | external", "IQD-MAN-009")
@@ -249,16 +304,39 @@ func Validate(m Manifest) []Error {
 			add("UNSUPPORTED_LIFECYCLE", "db.lifecycle", "runner | app", "ADR-106")
 		}
 		if m.DB.Lifecycle == "app" {
-			// В режиме app миграции выполняет контейнер приложения: нужен образ с ними и каталог.
-			if m.DB.RunnerImage == "" {
-				add("MANIFEST_INVALID", "db.runner_image", "для lifecycle=app нужен runner_image", "ADR-106")
-			}
+			// В режиме app миграции выполняет контейнер приложения: runner_image не нужен,
+			// нужен каталог миграций внутри артефакта (ADR-106).
 			if m.DB.MigrationsDir == "" {
 				add("MANIFEST_INVALID", "db.migrations_dir", "для lifecycle=app нужен migrations_dir", "ADR-106")
 			}
 		}
 		if m.DB.URLEnv != "" && seen[m.DB.URLEnv] {
 			add("MANIFEST_INVALID", "db.url_env", "url_env пересекается с env", "IQD-MAN-009")
+		}
+		if m.DB.MigratorURLEnv != "" && seen[m.DB.MigratorURLEnv] {
+			add("MANIFEST_INVALID", "db.migrator_url_env", "migrator_url_env пересекается с env", "IQD-MAN-009")
+		}
+		if m.DB.URLEnv != "" && m.DB.MigratorURLEnv != "" && m.DB.URLEnv == m.DB.MigratorURLEnv {
+			add("MANIFEST_INVALID", "db.migrator_url_env", "migrator_url_env совпадает с url_env", "IQD-MAN-009")
+		}
+		if m.DB.Resources != nil {
+			r := *m.DB.Resources
+			if r.CPUs <= 0 || r.CPUs > 16 {
+				add("MANIFEST_INVALID", "db.resources.cpus", "cpus в диапазоне (0,16]", "IQD-RES-001")
+			}
+			lim, ok := parseBytes(r.MemoryLimit)
+			if !ok || lim < 16<<20 || lim > 32<<30 {
+				add("MANIFEST_INVALID", "db.resources.memory_limit", "memory_limit от 16M до 32G", "IQD-RES-001")
+			}
+			if r.MemoryRes != "" {
+				res, ok := parseBytes(r.MemoryRes)
+				if !ok || res > lim {
+					add("MANIFEST_INVALID", "db.resources.memory_reservation", "reservation ≤ limit", "IQD-RES-001")
+				}
+			}
+			if r.PidsLimit <= 0 || r.PidsLimit > 8192 {
+				add("MANIFEST_INVALID", "db.resources.pids_limit", "pids_limit в (0,8192]", "IQD-RES-001")
+			}
 		}
 		if m.DB.MinCompatibleVersion > m.DB.TargetVersion {
 			add("MANIFEST_INVALID", "db.min_compatible_version", "min ≤ target", "IQD-DB-004")

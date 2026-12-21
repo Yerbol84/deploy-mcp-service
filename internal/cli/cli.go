@@ -15,13 +15,15 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/config"
 	"github.com/aqplatform/iqdeploymcp/internal/docker"
 	"github.com/aqplatform/iqdeploymcp/internal/edge"
+	"github.com/aqplatform/iqdeploymcp/internal/grants"
+	"github.com/aqplatform/iqdeploymcp/internal/ingress"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
 )
 
 // Run выполняет подкоманду.
 func Run(ctx context.Context, dataDir string, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: iqd cli <init|scope-create|key-create|op-resolve|product-freeze|edge|version>")
+		return fmt.Errorf("usage: iqd cli <init|scope-create|key-create|op-resolve|product-freeze|grant-add|grant-list|edge|version>")
 	}
 	switch args[0] {
 	case "version":
@@ -37,6 +39,10 @@ func Run(ctx context.Context, dataDir string, args []string, out io.Writer) erro
 		return opResolve(ctx, dataDir, args[1:], out)
 	case "product-freeze":
 		return productFreeze(ctx, dataDir, args[1:], out)
+	case "grant-add":
+		return grantAdd(ctx, dataDir, args[1:], out)
+	case "grant-list":
+		return grantList(ctx, dataDir, args[1:], out)
 	case "edge":
 		return edgeCommand(ctx, dataDir, args[1:], out)
 	default:
@@ -184,6 +190,76 @@ func productFreeze(ctx context.Context, dataDir string, args []string, out io.Wr
 	return nil
 }
 
+// grantAdd — административный грант (домен/сетевая зависимость/порт), IQD-NET-007.
+// Примеры:
+//
+//	iqd cli grant-add --kind domain --product demo-api --value demo.example.com --by admin
+//	iqd cli grant-add --kind network --value "consumer>>provider:8080" --by admin
+func grantAdd(ctx context.Context, dataDir string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("grant-add", flag.ExitOnError)
+	kind := fs.String("kind", "", "domain | network | port")
+	value := fs.String("value", "", `hostname | "<consumer>><provider>:<port>" | порт`)
+	product := fs.String("product", "", "продукт (обязателен для domain/port; для network берётся из value)")
+	by := fs.String("by", "admin", "кто выдал грант")
+	fs.Parse(args)
+	if *kind == "" || *value == "" {
+		return fmt.Errorf("usage: iqd cli grant-add --kind domain|network|port --value <…> [--product <id>] [--by admin]")
+	}
+	l, err := open(ctx, dataDir)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	k, err := grants.NormalizeKind(*kind)
+	if err != nil {
+		return err
+	}
+	prod := *product
+	val := *value
+	if k == grants.KindConsume {
+		consumer, provider, port, err := grants.ParseNetworkValue(*value)
+		if err != nil {
+			return err
+		}
+		if prod != "" && prod != consumer {
+			return fmt.Errorf("grants: --product %q не совпадает с consumer %q", prod, consumer)
+		}
+		prod = consumer
+		val = grants.NetworkValue(provider, port)
+	}
+	if prod == "" {
+		return fmt.Errorf("grants: для --kind %s нужен --product", *kind)
+	}
+	if err := grants.Add(ctx, l, prod, k, val, *by); err != nil {
+		return err
+	}
+	_ = l.Audit(ctx, ledger.AuditEntry{ActorID: *by, ActorType: "operator", KeyRole: "admin",
+		Via: "cli", ToolName: "grant-add", Target: prod + ":" + k + ":" + val, Result: "ok",
+		TraceID: ledger.NewTraceID()})
+	fmt.Fprintf(out, "грант выдан: product=%s kind=%s value=%s by=%s\n", prod, k, val, *by)
+	return nil
+}
+
+// grantList — список грантов (JSON; фильтры --product/--kind опциональны).
+func grantList(ctx context.Context, dataDir string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("grant-list", flag.ExitOnError)
+	product := fs.String("product", "", "фильтр по продукту")
+	kind := fs.String("kind", "", "фильтр по виду (domain | network | port)")
+	fs.Parse(args)
+	l, err := open(ctx, dataDir)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	list, err := grants.List(ctx, l, *product, *kind)
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(list, "", "  ")
+	fmt.Fprintln(out, string(b))
+	return nil
+}
+
 // edgeCommand — `iqd cli edge <status|quick|cloudflare|off>`: публикация наружу (ADR-100/101).
 func edgeCommand(ctx context.Context, dataDir string, args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -255,6 +331,40 @@ func edgeCommand(ctx context.Context, dataDir string, args []string, out io.Writ
 		_ = edge.SaveState(ctx, l, map[string]string{"edge_mode": "disabled", "edge_host": "", "edge_url": ""})
 		fmt.Fprintln(out, "edge остановлен (локальный serve продолжает работать)")
 		return nil
+	case "caddy":
+		sub := "status"
+		if len(args) > 1 {
+			sub = args[1]
+		}
+		mgr := ingress.NewManager(dc, l, dataDir)
+		switch sub {
+		case "on":
+			_ = edge.SaveState(ctx, l, map[string]string{"caddy_enabled": "1"})
+			if err := mgr.Ensure(ctx); err != nil {
+				return err
+			}
+			st, _ := mgr.Status(ctx)
+			b, _ := json.MarshalIndent(st, "", "  ")
+			fmt.Fprintln(out, string(b))
+			return nil
+		case "off":
+			if err := mgr.Stop(ctx); err != nil {
+				return err
+			}
+			_ = edge.SaveState(ctx, l, map[string]string{"caddy_enabled": "0"})
+			fmt.Fprintln(out, "Caddy iqd-edge остановлен")
+			return nil
+		case "status":
+			st, err := mgr.Status(ctx)
+			if err != nil {
+				return err
+			}
+			b, _ := json.MarshalIndent(st, "", "  ")
+			fmt.Fprintln(out, string(b))
+			return nil
+		default:
+			return fmt.Errorf("usage: iqd cli edge caddy <on|off|status>")
+		}
 	default:
 		return fmt.Errorf("неизвестная подкоманда edge %q", args[0])
 	}

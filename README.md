@@ -42,7 +42,7 @@ docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge quick
 # именованный туннель Cloudflare (нужна зона и API-токен: Zone:DNS:Edit, Zone:Read, Account:Tunnel:Edit)
 docker exec -it iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge cloudflare
 #   мастер спросит зону, поддомен и токен (скрытый ввод); создаст туннель, ingress,
-#   proxied CNAME, ssl=strict, контейнер iqd-edge (cloudflared) и сохранит URL
+#   proxied CNAME, ssl=strict, контейнер iqd-cloudflared и сохранит URL
 
 # статус / выключить edge
 docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge status
@@ -87,13 +87,15 @@ Mcp-Name: get_stack_status
 ## Архитектура
 
 ```
-MCP-клиент (агент) ──HTTPS──► cloudflared (iqd-edge) ──► iqd-serve (без docker.sock)
-                                                             │ unix-socket 0600
-                                                             ▼
-                                                       iqd-executor (docker.sock, ledger, секреты)
-                                                             │
-                                                             ├─ Docker: iqd_<p>_edge / iqd_<p>_int, слоты a|b
-                                                             └─ ledger.sqlite (WAL, hash-chain аудит)
+MCP-клиент (агент) ──HTTPS──► cloudflared (iqd-cloudflared) ──► iqd-serve (без docker.sock)
+                                                                       │ unix-socket 0600
+                                                                       ▼
+                                                                 iqd-executor (docker.sock, ledger, секреты)
+                                                                       │
+                                                                       ├─ Docker: iqd_<p>_edge / iqd_<p>_int, слоты a|b
+                                                                       ├─ Caddy iqd-edge (127.0.0.1:18080): домены → слоты
+                                                                       ├─ PostgreSQL iqd-<p>-<env>-db (внутренняя сеть)
+                                                                       └─ ledger.sqlite (WAL, hash-chain аудит)
 ```
 
 - `internal/api` — HTTP: `/healthz`, `/mcp`, `/api/*` дашборда, карточка `/`, встроенный UI.
@@ -118,7 +120,10 @@ iqd cli scope-create --name … --role monitor|operator --products '["*"]' --cap
 iqd cli key-create --scope <name>
 iqd cli op-resolve <operation_id> --note "…"
 iqd cli product-freeze <product_id> [--on=false]
+iqd cli grant-add --kind domain|network --value … [--product <id>]
+iqd cli grant-list [--product <id>] [--kind domain|network]
 iqd cli edge status|quick|cloudflare|off
+iqd cli edge caddy on|off|status
 ```
 
 ## Разработка

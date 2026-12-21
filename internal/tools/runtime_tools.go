@@ -81,7 +81,7 @@ func toolCreateProduct(d Deps) mcp.Tool {
 		Description: "Создаёт продукт, окружение production и scope для него. Только для operator-ключа с deploy:execute.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{
 			"product_id":{"type":"string"},
-			"profile":{"type":"string","enum":["stateless_web_api","static_frontend","worker_service","stateful_with_bundled_db"]},
+			"profile":{"type":"string","enum":["stateless_web_api","stateless_with_external_db","static_frontend","worker_service","stateful_with_bundled_db"]},
 			"deploy_policy":{"type":"string","enum":["open","signed","approved"]},
 			"domain":{"type":"string"}
 		},"required":["product_id","profile"],"additionalProperties":false}`),
@@ -206,6 +206,20 @@ func toolRegisterRelease(d Deps) mcp.Tool {
 				return mcp.Fail(c.Trace, mcp.StepErr{Code: mcp.CodeNotFound, Stage: "register",
 					Reason: "продукт не создан", RequiredAction: "вызвать create_product", DocRef: "IQD-DEP-001"}), nil
 			}
+			// Домены и сетевые зависимости требуют гранта admin (IQD-MAN-007, IQD-NET-007).
+			missing, gerr := runtime.MissingGrants(ctx, d.L, m)
+			if gerr != nil {
+				return nil, &mcp.Error{Code: mcp.CodeRPCInternal, Message: "INTERNAL"}
+			}
+			if len(missing) > 0 {
+				steps := make([]mcp.StepErr, 0, len(missing))
+				for _, x := range missing {
+					steps = append(steps, mcp.StepErr{Code: mcp.CodeGrantRequired, Stage: "register",
+						Reason: "нет гранта: " + x, RequiredAction: "администратор должен выдать грант (iqd cli grant-add)",
+						DocRef: "IQD-NET-007", Actor: "human"})
+				}
+				return mcp.Fail(c.Trace, steps...), nil
+			}
 			h, _ := manifest.Hash(m)
 			relID := "rel_" + h[:16]
 			// Идемпотентно по содержимому: тот же продукт+версия+digest → тот же релиз (200-семантика),
@@ -285,6 +299,11 @@ func toolDeploy(d Deps) mcp.Tool {
 				return mcp.Fail(c.Trace, mcp.StepErr{Code: mcp.CodeFrozen, Stage: "deploy",
 					Reason: "продукт заморожен", RequiredAction: "снять заморозку в дашборде",
 					DocRef: "IQD-DEP-010"}), nil
+			}
+			if errors.Is(err, runtime.ErrGrantRequired) {
+				return mcp.Fail(c.Trace, mcp.StepErr{Code: mcp.CodeGrantRequired, Stage: "authorize",
+					Reason: err.Error(), RequiredAction: "администратор должен выдать грант (iqd cli grant-add)",
+					DocRef: "IQD-NET-007", Actor: "human"}), nil
 			}
 			if err != nil && !errors.Is(err, runtime.ErrOperationInProgress) &&
 				!errors.Is(err, runtime.ErrIdempotencyConflict) && op.OperationID == "" {
@@ -380,6 +399,9 @@ func toolRollback(d Deps) mcp.Tool {
 				code := mcp.CodeRollbackIncompatible
 				if errors.Is(err, runtime.ErrOperationInProgress) {
 					code = mcp.CodeOperationInProgress
+				}
+				if errors.Is(err, runtime.ErrGrantRequired) {
+					code = mcp.CodeGrantRequired
 				}
 				return mcp.Fail(c.Trace, mcp.StepErr{Code: code, Stage: "rollback", Reason: err.Error(),
 					RequiredAction: "проверить состояние и повторить", DocRef: "IQD-DEP-009"}), nil

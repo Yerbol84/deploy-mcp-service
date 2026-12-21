@@ -124,3 +124,68 @@ func TestAllErrorsAtOnce(t *testing.T) {
 		t.Fatalf("ждали все нарушения сразу, получили %d", len(errs))
 	}
 }
+
+// Ворк 014: lifecycle=app не требует runner_image (миграции в образе приложения).
+func TestLifecycleAppNoRunnerImage(t *testing.T) {
+	m := valid()
+	m.Profile = "stateful_with_bundled_db"
+	m.DB = &DB{
+		Mode: "bundled", Engine: "postgres", Lifecycle: "app", MigrationsDir: "migrations",
+		URLEnv: "DATABASE_URL", TargetVersion: 2, MinCompatibleVersion: 1,
+		MigrateCommand: []string{"./app", "migrate"}, StatusCommand: []string{"./app", "status"},
+	}
+	errs := Validate(m)
+	for _, e := range errs {
+		if e.Field == "db.runner_image" {
+			t.Fatalf("lifecycle=app не должен требовать runner_image: %+v", errs)
+		}
+	}
+	if len(errs) != 0 {
+		t.Fatalf("ожидался валидный манифест с lifecycle=app, получено %+v", errs)
+	}
+}
+
+// Ворк 014: внешняя БД может объявлять url_env, но он не должен пересекаться с env.
+func TestExternalDBURLLEnv(t *testing.T) {
+	m := valid()
+	m.Profile = "stateless_with_external_db"
+	m.DB = &DB{
+		Mode: "external", Engine: "postgres", URLEnv: "DATABASE_URL",
+		TargetVersion: 1, BackwardCompatible: true, StatusCommand: []string{"./app", "status"},
+	}
+	if errs := Validate(m); len(errs) != 0 {
+		t.Fatalf("external db.url_env должен приниматься: %+v", errs)
+	}
+	v := "postgres://x"
+	m.Env = append(m.Env, EnvVar{Name: "DATABASE_URL", Value: &v})
+	errs := Validate(m)
+	found := false
+	for _, e := range errs {
+		if e.Field == "db.url_env" && e.Code == "MANIFEST_INVALID" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("url_env, пересекающийся с env, должен отклоняться: %+v", errs)
+	}
+}
+
+// Ворк 013: depends_on и published_ports разбираются, самозависимость запрещена.
+func TestDependsOnParsing(t *testing.T) {
+	m := valid()
+	raw, _ := json.Marshal(m)
+	raw = []byte(strings.TrimSuffix(string(raw), "}") +
+		`,"network":{"internal_port":8080,"expose":true,"egress":"none","domains":["api.example.com"],` +
+		`"depends_on":[{"product":"provider","port":8080}]}}`)
+	got, errs := Parse(raw)
+	if len(errs) != 0 {
+		t.Fatalf("depends_on должен разбираться: %+v", errs)
+	}
+	if len(got.Network.DependsOn) != 1 || got.Network.DependsOn[0].Product != "provider" || got.Network.DependsOn[0].Port != 8080 {
+		t.Fatalf("depends_on=%+v", got.Network.DependsOn)
+	}
+	got.Network.DependsOn = []Dependency{{Product: got.ProductID, Port: 8080}}
+	if errs := Validate(got); len(errs) == 0 {
+		t.Fatal("зависимость от самого себя должна отклоняться")
+	}
+}

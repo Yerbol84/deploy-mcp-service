@@ -48,7 +48,7 @@ cd /opt/iqdeploy
 ```
 - **[1]** спросит зону (`example.com`), поддомен (`deploy-management`), API-токен
   (скрытый ввод; нужен `Zone:DNS:Edit, Zone:Read, Account:Tunnel:Edit`). Создаст named tunnel,
-  proxied CNAME, ssl=strict и контейнер `iqd-edge` (cloudflared).
+  proxied CNAME, ssl=strict и контейнер `iqd-cloudflared` (cloudflared).
 - **[2]** поднимет `cloudflared` quick tunnel → `https://<random>.trycloudflare.com`
   (адрес меняется при рестарте — best-effort).
 - **[3]** оставит локально; наружу можно выйти позже `iqd cli edge quick|cloudflare`.

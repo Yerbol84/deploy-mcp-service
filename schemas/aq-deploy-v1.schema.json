@@ -363,6 +363,28 @@
     "engine_version": {
      "type": "string"
     },
+    "image": {
+     "type": "string"
+    },
+    "lifecycle": {
+     "enum": [
+      "runner",
+      "app"
+     ]
+    },
+    "runner_image": {
+     "type": "string"
+    },
+    "runner_digest": {
+     "type": "string",
+     "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "migrate_args": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
     "target_version": {
      "type": "integer",
      "minimum": 0,

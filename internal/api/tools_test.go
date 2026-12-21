@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/aqplatform/iqdeploymcp/internal/auth"
@@ -121,5 +122,52 @@ func TestForeignProductIsNotFound(t *testing.T) {
 	e0, _ := errs[0].(map[string]any)
 	if e0["code"] != "NOT_FOUND" {
 		t.Fatalf("IQD-KEY-006: код=%v", e0["code"])
+	}
+}
+
+// IQD-NET-007 / IQD-MAN-007: домены и depends_on без гранта admin → GRANT_REQUIRED на регистрации.
+func TestRegisterReleaseRequiresGrants(t *testing.T) {
+	f := newFixture(t)
+	if _, isErr := f.callTool(t, "create_product", map[string]any{
+		"product_id": "demo-api", "profile": "stateless_web_api", "deploy_policy": "signed"}); isErr {
+		t.Fatal("create_product")
+	}
+	manifest := map[string]any{
+		"api_version": "iqd/v1", "product_id": "demo-api", "version": "1.0.0", "profile": "stateless_web_api",
+		"artifact":    map[string]any{"image": "127.0.0.1:5000/demo-api", "digest": "sha256:" + strings.Repeat("a", 64), "platform": "linux/amd64"},
+		"resources":   map[string]any{"cpus": 0.5, "memory_limit": "128M", "memory_reservation": "64M", "pids_limit": 64},
+		"healthcheck": map[string]any{"type": "http", "path": "/healthz", "interval_seconds": 2, "timeout_seconds": 2, "retries": 3},
+		"network": map[string]any{
+			"internal_port": 8080, "expose": true, "egress": "none",
+			"domains":    []string{"api.example.com"},
+			"depends_on": []map[string]any{{"product": "provider", "port": 8080}},
+		},
+	}
+	data, isErr := f.callTool(t, "register_release", map[string]any{"manifest": manifest})
+	if !isErr {
+		t.Fatalf("без грантов регистрация должна быть отклонена: %v", data)
+	}
+	errs, _ := data["errors"].([]any)
+	if len(errs) != 2 {
+		t.Fatalf("ожидалось 2 ошибки грантов: %v", data)
+	}
+	for _, raw := range errs {
+		e := raw.(map[string]any)
+		if e["code"] != "GRANT_REQUIRED" || e["actor"] != "human" {
+			t.Fatalf("ожидался GRANT_REQUIRED/human: %v", e)
+		}
+	}
+	// Администратор выдаёт гранты — регистрация проходит.
+	if _, err := f.L.DB().Exec(`INSERT INTO grants(product_id,kind,value,granted_by,created_at)
+		VALUES('demo-api','domain','api.example.com','admin','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.L.DB().Exec(`INSERT INTO grants(product_id,kind,value,granted_by,created_at)
+		VALUES('demo-api','consume','provider:8080','admin','t')`); err != nil {
+		t.Fatal(err)
+	}
+	data, isErr = f.callTool(t, "register_release", map[string]any{"manifest": manifest})
+	if isErr {
+		t.Fatalf("с грантами регистрация должна пройти: %v", data)
 	}
 }

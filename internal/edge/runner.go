@@ -29,7 +29,8 @@ const (
 // CloudflaredImage — закреплённый образ cloudflared (IQD-STK-014: digest, не тег в проде).
 const CloudflaredImage = "cloudflare/cloudflared:2026.9.0"
 
-// Runner запускает cloudflared рядом с IQD: отдельный контейнер iqd-edge (ADR-100/101).
+// Runner запускает cloudflared рядом с IQD: отдельный контейнер iqd-cloudflared (ADR-100/101).
+// Имя iqd-edge закреплено за Caddy-контейнером продукта (ворк 012).
 type Runner struct {
 	D *docker.Client
 	L *ledger.Ledger
@@ -73,7 +74,7 @@ func (r *Runner) serveAddr() string {
 	return "http://iqd-serve:8080"
 }
 
-const edgeContainer = "iqd-edge"
+const edgeContainer = "iqd-cloudflared"
 
 // QuickTunnel поднимает cloudflared без аккаунта (trycloudflare.com). URL ловится из лога.
 var QuickURLRe = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)

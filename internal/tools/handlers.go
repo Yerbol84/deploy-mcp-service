@@ -42,9 +42,37 @@ func capabilities(ctx context.Context, d Deps) *mcp.ToolResult {
 		},
 		"profiles":   []string{"stateless_web_api", "stateless_with_external_db", "stateful_with_bundled_db", "static_frontend", "worker_service"},
 		"lifecycles": []string{"runner", "app"},
+		"db_modes":   []string{"bundled", "external"},
+		"db_engines": []string{"postgres", "sqlite"},
+		"database": map[string]any{
+			"bundled_postgres": map[string]any{
+				"profile": "stateful_with_bundled_db", "db_mode": "bundled", "engine": "postgres",
+				"container": "iqd-<product>-<env>-db", "image_default": "postgres:16-alpine",
+				"volume":  "iqd_<product>_<env>_db -> /var/lib/postgresql/data",
+				"roles":   []string{"app (DML)", "migrator (owner)"},
+				"secrets": []string{"<product>/db_app_password", "<product>/db_migrator_password"},
+				"env":     map[string]string{"app": "db.url_env", "migrator": "db.migrator_url_env"},
+			},
+			"external": map[string]any{
+				"db_mode": "external", "secret_ref": "<product>/db_url", "env": "db.url_env",
+			},
+			"migrations": "выполняются при наличии db.migrate_command (bundled stateful и external); lifecycle runner|app",
+		},
+		"grants": map[string]any{
+			"domain":  "network.domains требует гранта domain на продукт",
+			"network": "network.depends_on требует гранта network (<consumer>>><provider>:<port>)",
+			"cli":     "iqd cli grant-add --kind domain|network --value … ; iqd cli grant-list",
+			"error":   "GRANT_REQUIRED (actor=human)",
+		},
 		"drivers": map[string][]string{
 			"data": {"postgres", "sqlite"}, "ingress": {"caddy"}, "runtime": {"docker_compose"},
 			"edge": {"disabled", "direct", "cloudflare", "quick-tunnel"},
+		},
+		"ingress": map[string]any{
+			"manager": "caddy", "container": "iqd-edge", "image": "caddy:2.8-alpine",
+			"listen": "127.0.0.1:18080", "cli": "iqd cli edge caddy on|off|status",
+			"upstream": "iqd-<product>-production-<active_slot>:<internal_port>",
+			"tls":      "terminated-by-cloudflare-tunnel", "maintenance": "503 + Retry-After + Cache-Control: no-store",
 		},
 		"limits": map[string]any{
 			"read_logs_max_lines": 500, "max_upload_bytes": int64(4) << 30,

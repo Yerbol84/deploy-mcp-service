@@ -1,15 +1,17 @@
 {
+	auto_https off
+	http_port 8080
 	admin unix//run/caddy/admin.sock
 }
 
-billing.example.com {
+http://billing.example.com {
 	@maintenance file {
 		root /srv/iqd/flags
 		try_files /billing-service.on
 	}
 	error @maintenance 503
 
-	reverse_proxy billing-service-r42:8080
+	reverse_proxy iqd-billing-service-production-a:8080
 
 	handle_errors 503 {
 		header Retry-After "60"

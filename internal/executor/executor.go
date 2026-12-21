@@ -56,6 +56,11 @@ func Run(ctx context.Context, dataDir, dockerSock string, log *slog.Logger) erro
 	}
 	eng := runtime.New(dc, l, store, dataDir)
 
+	// Сверка ingress на старте: Caddyfile перегенерируется из ledger (IQD-MNT-001).
+	if err := eng.SyncIngress(ctx); err != nil {
+		log.Warn("ingress: сверка на старте не удалась", "err", err)
+	}
+
 	// Восстановление после падения: незавершённые операции не «додумываются» (IQD-DEP-005).
 	if n, err := recoverOperations(ctx, l, log); err != nil {
 		return err
