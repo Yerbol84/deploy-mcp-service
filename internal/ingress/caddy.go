@@ -53,7 +53,7 @@ func GenerateCaddyfile(sites []Site) string {
 		fmt.Fprintf(&b, "\nhttp://%s {\n", s.Host)
 		fmt.Fprintf(&b, "\t@maintenance file {\n\t\troot %s\n\t\ttry_files /%s.on\n\t}\n", FlagsDirInside, s.Product)
 		b.WriteString("\terror @maintenance 503\n\n")
-		fmt.Fprintf(&b, "\treverse_proxy %s\n\n", s.Upstream)
+		fmt.Fprintf(&b, "\treverse_proxy %s {\n\t\theader_up X-Forwarded-Proto https\n\t}\n\n", s.Upstream)
 		b.WriteString("\thandle_errors 503 {\n")
 		fmt.Fprintf(&b, "\t\theader Retry-After \"%d\"\n", retry)
 		b.WriteString("\t\theader Cache-Control \"no-store\"\n")

@@ -30,6 +30,7 @@ func TestGenerateCaddyfile(t *testing.T) {
 	for _, want := range []string{
 		"http://billing.example.com {", "http://billing2.example.com {", "http://api.example.com {",
 		"reverse_proxy iqd-billing-production-a:8080", "reverse_proxy iqd-api-production-b:9000",
+		"header_up X-Forwarded-Proto https",
 		"Retry-After \"45\"", "Retry-After \"30\"", "Cache-Control \"no-store\"",
 		"root /srv/iqd/flags", "try_files /billing.on", "root * /srv/iqd/pages/billing",
 		"rewrite * /maintenance.html", "handle_errors 503", "admin unix//run/caddy/admin.sock",
