@@ -170,6 +170,29 @@ func TestExternalDBURLLEnv(t *testing.T) {
 	}
 }
 
+// app_role=migrator: приложение bundled PG получает migrator-URL (владелец БД, CREATEROLE).
+func TestDBAppRoleValidation(t *testing.T) {
+	m := valid()
+	m.Profile = "stateful_with_bundled_db"
+	m.DB = &DB{
+		Mode: "bundled", Engine: "postgres", URLEnv: "DERQ_DB_DSN", AppRole: "migrator",
+		TargetVersion: 1, BackwardCompatible: true, StatusCommand: []string{"./app", "status"},
+	}
+	if errs := Validate(m); len(errs) != 0 {
+		t.Fatalf("app_role=migrator с bundled должен приниматься: %+v", errs)
+	}
+	m.DB.AppRole = "root"
+	if errs := Validate(m); len(errs) == 0 {
+		t.Fatal("недопустимый app_role должен отклоняться")
+	}
+	m.DB.AppRole = "migrator"
+	m.DB.Mode = "external"
+	m.Profile = "stateless_with_external_db"
+	if errs := Validate(m); len(errs) == 0 {
+		t.Fatal("app_role=migrator с external должен отклоняться")
+	}
+}
+
 // Ворк 013: depends_on и published_ports разбираются, самозависимость запрещена.
 func TestDependsOnParsing(t *testing.T) {
 	m := valid()

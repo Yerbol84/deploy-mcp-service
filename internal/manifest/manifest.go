@@ -111,26 +111,30 @@ type Volume struct {
 
 // DB — база.
 type DB struct {
-	Mode                 string    `json:"mode"` // bundled | external
-	Engine               string    `json:"engine"`
-	EngineVersion        string    `json:"engine_version,omitempty"`
-	Image                string    `json:"image,omitempty"` // образ bundled БД (postgres:16-alpine по умолчанию)
-	Resources            *Resource `json:"resources,omitempty"`
-	URLEnv               string    `json:"url_env"`
-	MigratorURLEnv       string    `json:"migrator_url_env,omitempty"`
-	Lifecycle            string    `json:"lifecycle,omitempty"` // runner | app
-	Files                string    `json:"files,omitempty"`
-	RunnerImage          string    `json:"runner_image,omitempty"`
-	RunnerDigest         string    `json:"runner_digest,omitempty"`
-	TargetVersion        int       `json:"target_version"`
-	MinCompatibleVersion int       `json:"min_compatible_version"`
-	BackwardCompatible   bool      `json:"backward_compatible"`
-	MigrateCommand       []string  `json:"migrate_command,omitempty"`
-	MigrateArgs          []string  `json:"migrate_args,omitempty"`
-	StatusCommand        []string  `json:"status_command,omitempty"`
-	MigrationsDir        string    `json:"migrations_dir,omitempty"`
-	TimeoutSeconds       int       `json:"timeout_seconds,omitempty"`
-	LockTimeoutMS        int       `json:"lock_timeout_ms,omitempty"`
+	Mode           string    `json:"mode"` // bundled | external
+	Engine         string    `json:"engine"`
+	EngineVersion  string    `json:"engine_version,omitempty"`
+	Image          string    `json:"image,omitempty"` // образ bundled БД (postgres:16-alpine по умолчанию)
+	Resources      *Resource `json:"resources,omitempty"`
+	URLEnv         string    `json:"url_env"`
+	MigratorURLEnv string    `json:"migrator_url_env,omitempty"`
+	// AppRole — какую роль bundled PostgreSQL получает приложение в url_env: app (по умолчанию,
+	// только DML) или migrator (владелец БД; нужен сервисам, которые сами управляют схемами и
+	// ролями, например aq-dereq). Для external БД оба URL совпадают.
+	AppRole              string   `json:"app_role,omitempty"`  // app | migrator
+	Lifecycle            string   `json:"lifecycle,omitempty"` // runner | app
+	Files                string   `json:"files,omitempty"`
+	RunnerImage          string   `json:"runner_image,omitempty"`
+	RunnerDigest         string   `json:"runner_digest,omitempty"`
+	TargetVersion        int      `json:"target_version"`
+	MinCompatibleVersion int      `json:"min_compatible_version"`
+	BackwardCompatible   bool     `json:"backward_compatible"`
+	MigrateCommand       []string `json:"migrate_command,omitempty"`
+	MigrateArgs          []string `json:"migrate_args,omitempty"`
+	StatusCommand        []string `json:"status_command,omitempty"`
+	MigrationsDir        string   `json:"migrations_dir,omitempty"`
+	TimeoutSeconds       int      `json:"timeout_seconds,omitempty"`
+	LockTimeoutMS        int      `json:"lock_timeout_ms,omitempty"`
 }
 
 // Process — дополнительный процесс.
@@ -318,6 +322,15 @@ func Validate(m Manifest) []Error {
 		}
 		if m.DB.URLEnv != "" && m.DB.MigratorURLEnv != "" && m.DB.URLEnv == m.DB.MigratorURLEnv {
 			add("MANIFEST_INVALID", "db.migrator_url_env", "migrator_url_env совпадает с url_env", "IQD-MAN-009")
+		}
+		if m.DB.AppRole != "" && m.DB.AppRole != "app" && m.DB.AppRole != "migrator" {
+			add("MANIFEST_INVALID", "db.app_role", "app | migrator", "IQD-MAN-009")
+		}
+		if m.DB.AppRole == "migrator" && m.DB.Mode != "bundled" {
+			add("MANIFEST_INVALID", "db.app_role", "app_role=migrator допустим только для bundled", "IQD-MAN-009")
+		}
+		if m.DB.AppRole == "migrator" && m.DB.URLEnv == "" {
+			add("MANIFEST_INVALID", "db.url_env", "для app_role=migrator нужен url_env", "IQD-MAN-009")
 		}
 		if m.DB.Resources != nil {
 			r := *m.DB.Resources

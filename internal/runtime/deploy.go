@@ -253,8 +253,14 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
 		return DeployResult{}, err
 	}
-	if m.DB != nil && m.DB.URLEnv != "" && dbe.AppURL != "" {
-		envv = append(envv, m.DB.URLEnv+"="+dbe.AppURL)
+	if m.DB != nil && m.DB.URLEnv != "" {
+		appURL := dbe.AppURL
+		if m.DB.AppRole == "migrator" {
+			appURL = dbe.MigratorURL
+		}
+		if appURL != "" {
+			envv = append(envv, m.DB.URLEnv+"="+appURL)
+		}
 	}
 	// Идентификация контейнера: слот, релиз, продукт.
 	envv = append(envv, "IQD_RELEASE="+rel.Version, "IQD_ENVIRONMENT="+env, "IQD_SLOT="+string(candidate))
