@@ -63,6 +63,9 @@ func TestPostgresIdentifiersURLAndInitSQL(t *testing.T) {
 	if parsed.Scheme != "postgresql" || parsed.Host != "iqd-my-product-production-db:5432" || parsed.Path != "/iqd_my_product" {
 		t.Fatalf("URL: %s", u)
 	}
+	if parsed.Query().Get("sslmode") != "disable" {
+		t.Fatalf("bundled URL must disable TLS (postgres without TLS): %s", u)
+	}
 	if pw, _ := parsed.User.Password(); pw != "p@ss/w:rd" {
 		t.Fatalf("пароль в URL искажён: %s", u)
 	}

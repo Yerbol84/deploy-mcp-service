@@ -69,10 +69,11 @@ func (e *Engine) ensureDBPassword(ctx context.Context, product, name string) (st
 // postgresURL собирает URL подключения с экранированием компонентов.
 func postgresURL(role, password, host string, port int, db string) string {
 	u := url.URL{
-		Scheme: "postgresql",
-		User:   url.UserPassword(role, password),
-		Host:   net.JoinHostPort(host, fmt.Sprint(port)),
-		Path:   "/" + db,
+		Scheme:   "postgresql",
+		User:     url.UserPassword(role, password),
+		Host:     net.JoinHostPort(host, fmt.Sprint(port)),
+		Path:     "/" + db,
+		RawQuery: "sslmode=disable",
 	}
 	return u.String()
 }
