@@ -253,6 +253,9 @@ func (m *Manager) createAndStart(ctx context.Context, content string, pages map[
 		MemoryReservation: 64 << 20,
 		PidsLimit:         128,
 		StopGrace:         10,
+		// Бинарник caddy в официальном образе имеет file capability cap_net_bind_service:
+		// без неё в bounding set exec падает с EPERM (CapDrop=ALL у всех контейнеров IQD).
+		CapAdd: []string{"NET_BIND_SERVICE"},
 	}
 	id, err := m.D.CreateContainer(ctx, spec)
 	if err != nil {
@@ -280,6 +283,7 @@ func (m *Manager) validateContent(ctx context.Context, content string) error {
 		Cmd:        []string{"validate", "--config", CaddyfileInside, "--adapter", "caddyfile"},
 		OneShot:    true,
 		Labels:     map[string]string{"iqd.managed": "true", "iqd.role": "caddy-validate"},
+		CapAdd:     []string{"NET_BIND_SERVICE"},
 	}
 	id, err := m.D.CreateContainer(ctx, spec)
 	if err != nil {
