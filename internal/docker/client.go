@@ -187,6 +187,9 @@ type ContainerSpec struct {
 	OneShot bool
 	// HostNetwork — сеть хоста (edge-контейнер cloudflared, доступ к loopback узла).
 	HostNetwork bool
+	// CapAdd — capabilities, добавляемые после сброса всех (CapDrop=ALL). Нужны только
+	// официальным entrypoint'ам (например postgres: chown/setuid при старте).
+	CapAdd []string
 }
 
 // Container — состояние контейнера.
@@ -225,24 +228,28 @@ func (c *Client) CreateContainer(ctx context.Context, s ContainerSpec) (string, 
 		hostIP, hostPort, _ := strings.Cut(host, ":")
 		bindings[cport] = append(bindings[cport], portBinding{HostIP: hostIP, HostPort: hostPort})
 	}
+	hc := map[string]any{
+		"PortBindings":      bindings,
+		"ReadonlyRootfs":    s.ReadOnly,
+		"SecurityOpt":       []string{"no-new-privileges:true"},
+		"CapDrop":           []string{"ALL"},
+		"PidsLimit":         s.PidsLimit,
+		"Memory":            s.Memory,
+		"MemoryReservation": s.MemoryReservation,
+		"NanoCpus":          int64(s.CPUs * 1e9),
+		"RestartPolicy":     restartPolicy(s.OneShot),
+		"StopSignal":        s.StopSignal,
+		"StopTimeout":       s.StopGrace,
+		"Binds":             s.Binds,
+	}
+	if len(s.CapAdd) > 0 {
+		hc["CapAdd"] = s.CapAdd
+	}
 	body := map[string]any{
-		"Image":  s.Image,
-		"Env":    s.Env,
-		"Labels": s.Labels,
-		"HostConfig": map[string]any{
-			"PortBindings":      bindings,
-			"ReadonlyRootfs":    s.ReadOnly,
-			"SecurityOpt":       []string{"no-new-privileges:true"},
-			"CapDrop":           []string{"ALL"},
-			"PidsLimit":         s.PidsLimit,
-			"Memory":            s.Memory,
-			"MemoryReservation": s.MemoryReservation,
-			"NanoCpus":          int64(s.CPUs * 1e9),
-			"RestartPolicy":     restartPolicy(s.OneShot),
-			"StopSignal":        s.StopSignal,
-			"StopTimeout":       s.StopGrace,
-			"Binds":             s.Binds,
-		},
+		"Image":      s.Image,
+		"Env":        s.Env,
+		"Labels":     s.Labels,
+		"HostConfig": hc,
 	}
 	if len(s.Cmd) > 0 {
 		body["Cmd"] = s.Cmd

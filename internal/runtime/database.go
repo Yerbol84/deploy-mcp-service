@@ -170,6 +170,9 @@ func (e *Engine) ensureBundledPostgres(ctx context.Context, product, env string,
 			MemoryReservation: memBytes(res.MemoryRes),
 			PidsLimit:         res.PidsLimit,
 			StopGrace:         30,
+			// Официальный entrypoint postgres запускается от root и делает chown/setuid
+			// (gosu postgres); без этих capabilities старт падает (проверено на реальном Docker).
+			CapAdd: []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
 		}
 		if _, err := e.D.CreateContainer(ctx, spec); err != nil {
 			return err
