@@ -27,6 +27,8 @@ th{color:#8b949e;font-weight:500}
 td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .secret{margin:10px 0;padding:12px;border:1px solid #d29922;border-radius:8px;background:#3d2e00;word-break:break-all}
 .secret .key{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all}
+.key-copy{margin-top:8px}
+.copy-fallback{position:fixed;left:-9999px;top:0;opacity:0}
 .caps{display:flex;flex-wrap:wrap;gap:10px;margin:4px 0 12px;font-size:13px}
 .caps label{flex-direction:row;align-items:center;gap:5px;color:#e6edf3}
 .err{color:#f85149;font-size:13px}

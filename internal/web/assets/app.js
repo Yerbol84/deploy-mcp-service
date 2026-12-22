@@ -125,6 +125,21 @@
     });
   });
 
+  function copyText(text, done) {
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', '');
+      ta.className = 'copy-fallback';
+      document.body.appendChild(ta); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove(); done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+    } else { fallback(); }
+  }
+
   $('#key-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     api('POST', '/api/keys', { scope_id: $('#key-scope').value, ttl: $('#key-ttl').value }).then(function (j) {
@@ -133,6 +148,15 @@
       box.classList.remove('hidden');
       box.appendChild(el('div', '', 'Ключ создан. Сохраните его — повторно он не показывается:'));
       box.appendChild(el('div', 'key', j.secret));
+      var copy = el('button', 'ghost key-copy', 'Скопировать ключ');
+      copy.type = 'button';
+      copy.addEventListener('click', function () {
+        copyText(j.secret, function (ok) {
+          copy.textContent = ok ? 'Скопировано' : 'Не удалось — выделите ключ вручную';
+          setTimeout(function () { copy.textContent = 'Скопировать ключ'; }, 2000);
+        });
+      });
+      box.appendChild(copy);
       loadKeys(); loadAudit();
     });
   });
@@ -145,7 +169,11 @@
     api('POST', '/api/scopes', {
       name: $('#sc-name').value.trim(), role: $('#sc-role').value,
       products: products, environments: ['*'], capabilities: caps
-    }).then(function (j) { if (j.ok) { $('#sc-name').value = ''; loadScopes(); loadAudit(); } else { alert(j.error || ''); } });
+    }).then(function (j) {
+      var err = $('#scope-err');
+      if (j.ok) { if (err) err.textContent = ''; $('#sc-name').value = ''; loadScopes(); loadAudit(); }
+      else if (err) err.textContent = j.error || 'Не удалось создать scope'; else alert(j.error || '');
+    });
   });
 
   api('GET', '/api/session').then(function (s) {
