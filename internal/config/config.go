@@ -14,7 +14,7 @@ import (
 
 const (
 	// DefaultVersion — версия протокола/продукта, видна в get_capabilities (AQ-MCP-014).
-	DefaultVersion = "0.2.0"
+	DefaultVersion = "0.2.1"
 	// MCPSpecPinned — закреплённая ревизия транспортной спецификации MCP (IQD-MCP-001).
 	MCPSpecPinned = "2025-11-25"
 	// MCPSpecOverview — обзор спецификации (2026-07-28), поддерживается как клиентская ревизия.
