@@ -153,6 +153,37 @@ func TestDBURLsBundledAndExternal(t *testing.T) {
 	}
 }
 
+// Work 013: host-network продукт не находится в int-сети и не резолвит DNS-имя
+// контейнера БД; URL получает IP контейнера БД (bundledDBHost).
+func TestBundledDBHostForHostNetwork(t *testing.T) {
+	ctx := context.Background()
+	e, _, _ := engineForTest(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/containers/iqd-p-production-db/json" {
+			_, _ = w.Write([]byte(`{"Id":"db1","State":{"Running":true},"NetworkSettings":{"Networks":{"iqd_p_int":{"IPAddress":"192.168.96.7"}}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"no such container"}`))
+	}))
+	defer ts.Close()
+	e.D = docker.NewHTTP(ts.URL)
+	host, err := e.bundledDBHost(ctx, "p", "production")
+	if err != nil || host != "192.168.96.7" {
+		t.Fatalf("bundledDBHost: %q %v", host, err)
+	}
+	m := manifest.Manifest{ProductID: "p", Network: manifest.Network{Host: true},
+		DB: &manifest.DB{Mode: "bundled", Engine: "postgres", URLEnv: "DATABASE_URL"}}
+	dbe, err := e.dbURLsForHost(ctx, "p", "production", m, nil, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dbe.AppURL, "@192.168.96.7:5432/iqd_p") ||
+		!strings.Contains(dbe.MigratorURL, "@192.168.96.7:5432/iqd_p") {
+		t.Fatalf("URL host-network должен использовать IP БД: %s / %s", dbe.AppURL, dbe.MigratorURL)
+	}
+}
+
 type dockerCapture struct {
 	mu          sync.Mutex
 	createBody  map[string]any

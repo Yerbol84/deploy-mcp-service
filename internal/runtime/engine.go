@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aqplatform/iqdeploymcp/internal/docker"
@@ -30,6 +31,9 @@ type Engine struct {
 	SelfContainer string
 	// HostLoopback — адрес, под которым исполнитель видит опубликованные порты хоста.
 	HostLoopback string
+	// gatewayIP/gatewayOnce — кэш host-gateway для host-network продуктов (Work 013).
+	gatewayOnce sync.Once
+	gatewayIP   string
 }
 
 // New создаёт движок.
@@ -119,7 +123,9 @@ func ContainerPort(m manifest.Manifest) int {
 
 // WaitHealthy опрашивает healthcheck кандидата. Для http — прямой запрос к IP контейнера,
 // для tcp — dial, для heartbeat — статус docker health (если объявлен в образе).
-func (e *Engine) WaitHealthy(ctx context.Context, containerID string, m manifest.Manifest, published string) error {
+// Host-network продукты (Work 013, IQD-NET-006) проверяются через host-gateway,
+// т.к. у контейнера нет IP в bridge-сетях, а приложение слушает 0.0.0.0 на хосте.
+func (e *Engine) WaitHealthy(ctx context.Context, containerID string, m manifest.Manifest, published string, appPort int) error {
 	timeout := time.Duration(m.Health.StartTimeout) * time.Second
 	if timeout <= 0 {
 		timeout = 60 * time.Second
@@ -129,7 +135,10 @@ func (e *Engine) WaitHealthy(ctx context.Context, containerID string, m manifest
 		interval = 2 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
-	port := ContainerPort(m)
+	port := appPort
+	if port <= 0 {
+		port = ContainerPort(m)
+	}
 	path := m.Health.Path
 	if path == "" {
 		path = "/healthz"
@@ -156,10 +165,13 @@ func (e *Engine) WaitHealthy(ctx context.Context, containerID string, m manifest
 			}
 			last = "heartbeat: " + healthStatus(ct)
 		} else {
-			ip := containerIP(ct)
-			if ip == "" {
+			probeHost, probePort := containerIP(ct), port
+			if m.Network.Host {
+				probeHost, probePort = e.hostGatewayIP(ctx), appPort
+			}
+			if probeHost == "" {
 				last = "нет IP в сети"
-			} else if err := probe(ctx, m.Health.Type, ip, port, path, expect); err == nil {
+			} else if err := probe(ctx, m.Health.Type, probeHost, probePort, path, expect); err == nil {
 				return nil
 			} else {
 				last = err.Error()
@@ -325,6 +337,38 @@ func PortBinding(product string, slot Slot) string {
 		base += 500
 	}
 	return fmt.Sprintf("127.0.0.1:%d", base)
+}
+
+// HostPortBinding — порт, который host-network продукт слушает напрямую на хосте
+// (Work 013, IQD-NET-006). Диапазон 20000+ отделён от loopback-маппингов
+// 18000–19499, чтобы исключить EADDRINUSE между 0.0.0.0-биндингом host-продукта
+// и docker-proxy других продуктов.
+func HostPortBinding(product string, slot Slot) int {
+	h := 0
+	for _, r := range product {
+		h = (h*31 + int(r)) % 500
+	}
+	base := 20000 + h
+	if slot == SlotB {
+		base += 500
+	}
+	return base
+}
+
+// hostGatewayIP — адрес хоста, под которым контейнеры (Caddy, executor) достигают
+// host-network продукт: gateway сети bridge. Кэшируется на движок.
+func (e *Engine) hostGatewayIP(ctx context.Context) string {
+	e.gatewayOnce.Do(func() {
+		ip := ""
+		if e.D != nil {
+			ip, _ = e.D.NetworkGateway(ctx, "bridge")
+		}
+		if ip == "" {
+			ip = "172.17.0.1"
+		}
+		e.gatewayIP = ip
+	})
+	return e.gatewayIP
 }
 
 // Journal записывает намерение/результат шага (IQD-DEP-003).

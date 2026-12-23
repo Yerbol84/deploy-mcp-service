@@ -109,6 +109,17 @@ MCP-клиент (агент) ──HTTPS──► cloudflared (iqd-cloudflared)
 - `internal/web` — встроенный дашборд (HTML/CSS/JS, CSP `default-src 'self'`).
 - `cmd/iqd` — роли `serve`, `executor`, `cli`, `install`.
 
+## Host network (Work 013, IQD-NET-006)
+
+Операторский манифест может объявить `"network": {"host": true, "egress": "internet", ...}` —
+продукт запускается с `NetworkMode=host` (без сетей/алиасов/port-mapping Docker) и получает
+`IQD_LISTEN_PORT` из выделенного диапазона 20000+ (слот B — +500) и `IQD_BIND_ADDR=0.0.0.0`.
+Приложение обязано слушать этот порт. Валидация запрещает `host` вместе с `depends_on` и
+`published_ports`; `egress` обязан быть `internet`. Caddy upstream и healthcheck IQD ходят
+на `<host-gateway>:<порт слота>`; для bundled PostgreSQL URL приложения получает IP контейнера
+БД в int-сети (host-контейнер не резолвит Docker DNS). Откат — обычный `rollback_release`
+на bridge-релиз; `network.host` аддитивен.
+
 ## Команды CLI
 
 ```

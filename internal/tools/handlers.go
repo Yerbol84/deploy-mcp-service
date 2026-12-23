@@ -87,7 +87,10 @@ func capabilities(ctx context.Context, d Deps) *mcp.ToolResult {
 			"environments": c.Key.Environments, "capabilities": SortedCaps(c.Key.Caps),
 			"expires_at": c.Key.ExpiresAt.UTC().Format(time.RFC3339),
 		},
-		"not_supported": []string{"shell", "free_sql", "arbitrary_paths", "privileged_containers", "host_network"},
+		// Work 013: host_network поддержан через network.host=true в операторском
+		// манифесте (IQD-NET-006); агентские ключи деплоят только operator-каналом,
+		// так что специальных агентских возможностей здесь не появляется.
+		"not_supported": []string{"shell", "free_sql", "arbitrary_paths", "privileged_containers"},
 		"trace_id":      c.Trace,
 	}
 	return mcp.OK(c.Trace, data, &mcp.Next{Tool: "get_node_health",

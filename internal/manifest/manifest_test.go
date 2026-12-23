@@ -212,3 +212,52 @@ func TestDependsOnParsing(t *testing.T) {
 		t.Fatal("зависимость от самого себя должна отклоняться")
 	}
 }
+
+// IQD-NET-006 (Work 013): network.host=true валиден для internet-egress без
+// зависимостей и port-mapping'ов.
+func TestHostNetworkValid(t *testing.T) {
+	m := valid()
+	m.Network.Egress = "internet"
+	m.Network.Host = true
+	if errs := Validate(m); len(errs) != 0 {
+		t.Fatalf("host-манифест должен быть валиден: %+v", errs)
+	}
+}
+
+func TestHostNetworkRequiresInternetEgress(t *testing.T) {
+	m := valid()
+	m.Network.Host = true // egress остаётся "none"
+	errs := Validate(m)
+	if !errorsIncludeField(errs, "network.host") {
+		t.Fatalf("ожидалась ошибка network.host (egress != internet): %+v", errs)
+	}
+}
+
+func TestHostNetworkForbidsDependsOn(t *testing.T) {
+	m := valid()
+	m.Network.Egress = "internet"
+	m.Network.Host = true
+	m.Network.DependsOn = []Dependency{{Product: "other", Port: 8080}}
+	if errs := Validate(m); !errorsIncludeField(errs, "network.host") {
+		t.Fatalf("ожидалась ошибка network.host + depends_on: %+v", errs)
+	}
+}
+
+func TestHostNetworkForbidsPublishedPorts(t *testing.T) {
+	m := valid()
+	m.Network.Egress = "internet"
+	m.Network.Host = true
+	m.Network.PublishedPorts = []PublishedPort{{Port: 8080, Protocol: "tcp"}}
+	if errs := Validate(m); !errorsIncludeField(errs, "network.host") {
+		t.Fatalf("ожидалась ошибка network.host + published_ports: %+v", errs)
+	}
+}
+
+func errorsIncludeField(errs []Error, field string) bool {
+	for _, e := range errs {
+		if e.Field == field {
+			return true
+		}
+	}
+	return false
+}

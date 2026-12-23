@@ -84,6 +84,7 @@ type Network struct {
 	InternalPort   int             `json:"internal_port"`
 	Expose         bool            `json:"expose"`
 	Egress         string          `json:"egress"`
+	Host           bool            `json:"host,omitempty"`
 	Domains        []string        `json:"domains,omitempty"`
 	DependsOn      []Dependency    `json:"depends_on,omitempty"`
 	PublishedPorts []PublishedPort `json:"published_ports,omitempty"`
@@ -258,6 +259,23 @@ func Validate(m Manifest) []Error {
 	}
 	if m.Network.Egress != "none" && m.Network.Egress != "internet" {
 		add("MANIFEST_INVALID", "network.egress", "egress: none | internet", "IQD-NET-005")
+	}
+	// IQD-NET-006: host network — прямой стек хоста без bridge/NAT. Разрешён только
+	// операторским манифестом для сервисов с внешним HTTPS-egress; сочетания с
+	// сетевыми зависимостями и port-mapping'ами невозможны конструктивно.
+	if m.Network.Host {
+		if m.Network.Egress != "internet" {
+			add("MANIFEST_INVALID", "network.host", "network.host=true требует egress:internet", "IQD-NET-006")
+		}
+		if len(m.Network.DependsOn) > 0 {
+			add("MANIFEST_INVALID", "network.host", "network.host несовместим с network.depends_on", "IQD-NET-006")
+		}
+		if len(m.Network.PublishedPorts) > 0 {
+			add("MANIFEST_INVALID", "network.host", "network.host несовместим с network.published_ports", "IQD-NET-006")
+		}
+		if m.Network.Expose && m.Network.InternalPort <= 0 {
+			add("MANIFEST_INVALID", "network.internal_port", "порт обязателен при expose", "IQD-MAN-001")
+		}
 	}
 	seenDomains := map[string]bool{}
 	for i, d := range m.Network.Domains {

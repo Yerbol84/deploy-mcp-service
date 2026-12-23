@@ -542,6 +542,28 @@ type NetworkSpec struct {
 	Labels   map[string]string
 }
 
+// NetworkGateway — gateway сети (первый IPAM-подсети), используется как адрес хоста
+// из контейнеров (host-gateway). Work 013: host-network продукты слушают 0.0.0.0
+// на хосте, Caddy и healthcheck IQD достигают их через этот IP.
+func (c *Client) NetworkGateway(ctx context.Context, name string) (string, error) {
+	var raw struct {
+		IPAM struct {
+			Config []struct {
+				Gateway string `json:"Gateway"`
+			} `json:"Config"`
+		} `json:"IPAM"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, &raw); err != nil {
+		return "", err
+	}
+	for _, cfg := range raw.IPAM.Config {
+		if cfg.Gateway != "" {
+			return cfg.Gateway, nil
+		}
+	}
+	return "", fmt.Errorf("network %s: gateway не найден", name)
+}
+
 // EnsureNetwork создаёт сеть, если её нет.
 func (c *Client) EnsureNetwork(ctx context.Context, s NetworkSpec) error {
 	var n struct {

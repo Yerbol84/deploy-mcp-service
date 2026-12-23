@@ -246,9 +246,30 @@ type dbEnv struct {
 	MigratorURL string
 }
 
+// bundledDBHost — IP контейнера встроенной БД в int-сети. Host-network продукт
+// (Work 013) не находится в пользовательской Docker-сети, поэтому DNS-имя
+// iqd-<product>-<env>-db ему недоступно; контейнер БД достижим по IP напрямую
+// из сетевого стека хоста (а мигратор в int-сети — тоже по этому IP).
+func (e *Engine) bundledDBHost(ctx context.Context, product, env string) (string, error) {
+	ct, err := e.D.Inspect(ctx, dbContainerName(product, env))
+	if err != nil {
+		return "", fmt.Errorf("runtime: встроенная БД не найдена: %w", err)
+	}
+	ip := containerIP(ct)
+	if ip == "" {
+		return "", fmt.Errorf("runtime: у встроенной БД %s нет IP в сети", dbContainerName(product, env))
+	}
+	return ip, nil
+}
+
 // dbURLs возвращает URL-ы БД: для bundled postgres — сгенерированные роли, для external —
 // секрет <product>/db_url (с учётом зафиксированной на операцию версии).
 func (e *Engine) dbURLs(ctx context.Context, product, env string, m manifest.Manifest, pins map[string]int) (dbEnv, error) {
+	return e.dbURLsForHost(ctx, product, env, m, pins, "")
+}
+
+// dbURLsForHost — dbURLs с явным хостом bundled-БД (host-network продукты: IP контейнера БД).
+func (e *Engine) dbURLsForHost(ctx context.Context, product, env string, m manifest.Manifest, pins map[string]int, bundledHost string) (dbEnv, error) {
 	if m.DB == nil {
 		return dbEnv{}, nil
 	}
@@ -267,6 +288,9 @@ func (e *Engine) dbURLs(ctx context.Context, product, env string, m manifest.Man
 			return dbEnv{}, err
 		}
 		host := dbContainerName(product, env)
+		if bundledHost != "" {
+			host = bundledHost
+		}
 		return dbEnv{
 			AppURL:      postgresURL(appRole, appPass, host, dbPort, dbName),
 			MigratorURL: postgresURL(migratorRole, migPass, host, dbPort, dbName),

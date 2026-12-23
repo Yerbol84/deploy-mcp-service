@@ -237,6 +237,9 @@
     "expose": {
      "type": "boolean"
     },
+    "host": {
+     "type": "boolean"
+    },
     "egress": {
      "enum": [
       "none",

@@ -198,6 +198,14 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 	if !m.Network.Expose {
 		published = ""
 	}
+	// Work 013 (IQD-NET-006): host network — контейнер без сетей Docker, слушает
+	// порт хоста напрямую. Приложение получает порт через env IQD_LISTEN_PORT.
+	hostMode := m.Network.Host
+	appPort := port
+	if hostMode {
+		published = ""
+		appPort = HostPortBinding(req.ProductID, candidate)
+	}
 
 	// Гранты проверяются и в фоне: администратор мог отозвать грант между регистрацией и выкладкой.
 	if err := e.CheckGrants(ctx, m); err != nil {
@@ -230,7 +238,17 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 	}
 	var dbe dbEnv
 	if m.DB != nil {
-		dbe, err = e.dbURLs(ctx, req.ProductID, env, m, pins)
+		dbHost := ""
+		if hostMode && m.DB.Mode == "bundled" && m.DB.Engine == "postgres" {
+			// Work 013: host-network продукт не резолвит имя контейнера БД (он вне
+			// Docker-сети), поэтому подключаемся к IP контейнера БД в int-сети.
+			dbHost, err = e.bundledDBHost(ctx, req.ProductID, env)
+			if err != nil {
+				_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
+				return DeployResult{}, err
+			}
+		}
+		dbe, err = e.dbURLsForHost(ctx, req.ProductID, env, m, pins, dbHost)
 		if err != nil {
 			_ = e.Journal(ctx, op.ID, "prepare", "failed", map[string]string{"error": err.Error()})
 			return DeployResult{}, err
@@ -296,7 +314,7 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 			ports[fmt.Sprintf("%d/tcp", port)] = published
 		}
 		binds := e.bindsFor(ctx, req.ProductID, env, m)
-		_, err := e.D.CreateContainer(ctx, docker.ContainerSpec{
+		spec := docker.ContainerSpec{
 			Name:  candName,
 			Image: imageRef(m.Artifact.Image, m.Artifact.Digest),
 			Env:   envv,
@@ -315,7 +333,18 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 			StopGrace:         30,
 			Binds:             binds,
 			User:              m.AppUser(),
-		})
+		}
+		if hostMode {
+			// Work 013 (IQD-NET-006): сетевой стек хоста, без сетей/алиасов/mapping'ов.
+			spec.HostNetwork = true
+			spec.Networks = nil
+			spec.Aliases = nil
+			spec.Ports = nil
+			spec.Env = append(spec.Env,
+				"IQD_LISTEN_PORT="+strconv.Itoa(appPort),
+				"IQD_BIND_ADDR=0.0.0.0")
+		}
+		_, err := e.D.CreateContainer(ctx, spec)
 		return err
 	}); err != nil {
 		e.RemoveContainerSoft(ctx, candName)
@@ -327,6 +356,11 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 		if err := e.D.Start(ctx, candName); err != nil {
 			return err
 		}
+		if hostMode {
+			// Host-контейнер не подключается к сетям провайдеров (валидация
+			// запрещает depends_on вместе с network.host).
+			return nil
+		}
 		// Потребитель подключается к edge-сети каждого провайдера по гранту (IQD-NET-007).
 		return e.connectDependencyNetworks(ctx, candName, m)
 	}); err != nil {
@@ -336,7 +370,7 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 
 	_ = e.SetOperation(ctx, op.ID, "RUNNING", "health", nil)
 	if err := e.Step(ctx, op.ID, "health", func() error {
-		return e.WaitHealthy(ctx, candName, m, published)
+		return e.WaitHealthy(ctx, candName, m, published, appPort)
 	}); err != nil {
 		e.RemoveContainerSoft(ctx, candName)
 		return DeployResult{}, err
@@ -345,7 +379,7 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 	// Точка невозврата: намерение переключения пишется до переключения (IQD-DEP-003).
 	_ = e.SetOperation(ctx, op.ID, "RUNNING", "switch", nil)
 	if err := e.Step(ctx, op.ID, "switch", func() error {
-		return e.switchTo(ctx, req.ProductID, env, rel, candidate, published)
+		return e.switchTo(ctx, req.ProductID, env, rel, candidate, published, appPort)
 	}); err != nil {
 		// Переключение не удалось — кандидат не стал активным; старый слот не трогаем.
 		e.RemoveContainerSoft(ctx, candName)
@@ -398,7 +432,7 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 	return DeployResult{OperationID: op.ID, Status: "SUCCEEDED", Step: "done"}, nil
 }
 
-func (e *Engine) switchTo(ctx context.Context, product, env string, rel Release, slot Slot, published string) error {
+func (e *Engine) switchTo(ctx context.Context, product, env string, rel Release, slot Slot, published string, appPort int) error {
 	tx, err := e.L.DB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -413,9 +447,15 @@ func (e *Engine) switchTo(ctx context.Context, product, env string, rel Release,
 		slotKey(product, env), string(slot), ts); err != nil {
 		return err
 	}
+	// Work 013 (IQD-NET-006): host-network продукт достижим из Caddy через gateway
+	// Docker-сетей (адрес хоста), а не по имени контейнера в edge-сети.
+	upstream := containerName(product, env, slot) + ":" + fmt.Sprint(ContainerPort(rel.Manifest))
+	if rel.Manifest.Network.Host {
+		upstream = e.hostGatewayIP(ctx) + ":" + fmt.Sprint(appPort)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO edge_state(kind,key,value,updated_at) VALUES('upstream',?,?,?)
 		ON CONFLICT(kind,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
-		product+"/"+env, containerName(product, env, slot)+":"+fmt.Sprint(ContainerPort(rel.Manifest)), ts); err != nil {
+		product+"/"+env, upstream, ts); err != nil {
 		return err
 	}
 	if published != "" {

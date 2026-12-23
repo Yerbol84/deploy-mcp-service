@@ -3,7 +3,10 @@ package runtime
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
@@ -173,5 +176,63 @@ func TestSecretRotated(t *testing.T) {
 	rot, err = e.secretRotated(ctx, "p", "production", m)
 	if err != nil || rot {
 		t.Fatalf("после перевыкладки v2: %v %v", rot, err)
+	}
+}
+
+// IQD-NET-006 (Work 013): host-порты в выделенном диапазоне 20000–20499, слот B
+// сдвинут на +500; детерминированы по имени продукта.
+func TestHostPortBinding(t *testing.T) {
+	a := HostPortBinding("demo-api", SlotA)
+	b := HostPortBinding("demo-api", SlotB)
+	if a != HostPortBinding("demo-api", SlotA) || b != HostPortBinding("demo-api", SlotB) {
+		t.Fatalf("host-порты недетерминированы: %d/%d", a, b)
+	}
+	if b != a+500 {
+		t.Fatalf("слот B должен быть a+500: %d vs %d", b, a)
+	}
+	// Диапазон 20000–20999 не пересекается с loopback-маппингами 18000–19499.
+	if a < 20000 || a > 20499 || b < 20500 || b > 20999 {
+		t.Fatalf("host-порты вне диапазона 20000–20999: %d/%d", a, b)
+	}
+}
+
+// IQD-NET-006: switchTo для host-продукта пишет upstream <host-gateway>:<порт слота>.
+func TestSwitchToUpstreamHostMode(t *testing.T) {
+	e, l, _ := engineForTest(t)
+	ctx := context.Background()
+	val := "0.1.0"
+	m := manifest.Manifest{
+		APIVersion: "iqd/v1", ProductID: "demo-host", Version: "0.1.0", Profile: "stateless_web_api",
+		Artifact:  manifest.Artifact{Image: "ghcr.io/example/demo", Digest: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"},
+		Resources: manifest.Resource{CPUs: 0.5, MemoryLimit: "256M", MemoryRes: "64M", PidsLimit: 128},
+		Env:       []manifest.EnvVar{{Name: "APP_VERSION", Value: &val}},
+		Health:    manifest.Health{Type: "http", Path: "/healthz"},
+		Network:   manifest.Network{InternalPort: 8000, Expose: true, Egress: "internet", Host: true},
+	}
+	rel := Release{ID: "rel_test1", Manifest: m, Version: "0.1.0"}
+	if _, err := l.DB().ExecContext(ctx,
+		`INSERT INTO products(product_id,profile,deploy_policy,created_at)
+		VALUES('demo-host','stateless_web_api','open','t')`); err != nil {
+		t.Fatal(err)
+	}
+	relJSON, _ := json.Marshal(m)
+	if _, err := l.DB().ExecContext(ctx,
+		`INSERT INTO releases(release_id,product_id,version,image_digest,manifest_hash,manifest_json,created_at)
+		VALUES('rel_test1','demo-host','0.1.0','sha256:test','hash',?,'t')`,
+		string(relJSON)); err != nil {
+		t.Fatal(err)
+	}
+	port := HostPortBinding("demo-host", SlotA)
+	if err := e.switchTo(ctx, "demo-host", "production", rel, SlotA, "", port); err != nil {
+		t.Fatal(err)
+	}
+	var upstream string
+	if err := l.DB().QueryRowContext(ctx,
+		`SELECT value FROM edge_state WHERE kind='upstream' AND key='demo-host/production'`).Scan(&upstream); err != nil {
+		t.Fatal(err)
+	}
+	want := e.hostGatewayIP(ctx) + ":" + fmt.Sprint(port)
+	if upstream != want {
+		t.Fatalf("upstream: got %q want %q", upstream, want)
 	}
 }
