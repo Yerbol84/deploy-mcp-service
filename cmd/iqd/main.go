@@ -20,6 +20,7 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/executor"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
 	"github.com/aqplatform/iqdeploymcp/internal/mcp"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 	"github.com/aqplatform/iqdeploymcp/internal/tools"
 )
 
@@ -30,8 +31,8 @@ func main() {
 	}
 	role := os.Args[1]
 	fs := flag.NewFlagSet(role, flag.ExitOnError)
-	dataDir := fs.String("data", envOr("IQD_DATA_DIR", "./var/lib/iqd"), "каталог данных (ledger, конфиг)")
-	addr := fs.String("addr", envOr("IQD_ADDR", "127.0.0.1:8080"), "адрес HTTP (по умолчанию loopback: наружу публикует edge)")
+	dataDir := fs.String("data", platform.DefaultDataDir(), "каталог данных (ledger, конфиг)")
+	addr := fs.String("addr", envOr("IQD_ADDR", platform.DefaultServeAddr()), "адрес HTTP (по умолчанию loopback: наружу публикует edge)")
 	logLevel := fs.String("log-level", envOr("IQD_LOG_LEVEL", "info"), "debug|info|warn|error")
 	_ = fs.Parse(os.Args[2:])
 
@@ -49,7 +50,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "executor":
-		sock := envOr("IQD_DOCKER_SOCK", "/var/run/docker.sock")
+		sock := platform.DockerEndpoint()
 		if err := executor.Run(ctx, *dataDir, sock, log); err != nil {
 			log.Error("executor", "err", err)
 			os.Exit(1)
@@ -79,7 +80,7 @@ func serve(ctx context.Context, dataDir, addr string, log *slog.Logger) error {
 		return err
 	}
 	cfg.DataDir = dataDir
-	l, err := ledger.Open(ctx, dataDir+"/ledger.sqlite")
+	l, err := ledger.Open(ctx, filepath.Join(dataDir, "ledger.sqlite"))
 	if err != nil {
 		return err
 	}
@@ -105,7 +106,7 @@ func serve(ctx context.Context, dataDir, addr string, log *slog.Logger) error {
 		L:      l,
 		Cfg:    cfg,
 		Docs:   tools.Docs(),
-		ExecOK: func() bool { return socketAlive(executor.SocketPath(dataDir)) },
+		ExecOK: func() bool { return platform.EndpointAlive(executor.Endpoint(dataDir)) },
 	}
 	srv := &api.Server{
 		L:          l,
@@ -114,7 +115,7 @@ func serve(ctx context.Context, dataDir, addr string, log *slog.Logger) error {
 		MCP:        &mcp.Server{Version: cfg.Version, Tools: tools.Build(deps)},
 		ExecOK:     deps.ExecOK,
 		Log:        log,
-		Upstream:   executor.SocketPath(dataDir),
+		Upstream:   executor.Endpoint(dataDir),
 		Pepper:     pepper,
 		AdminToken: adminToken(dataDir),
 	}
@@ -127,14 +128,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: iqd <serve|executor|cli|install|version> [flags]")
 }
 
-// socketAlive — быстрая проверка наличия сокета исполнителя (без запроса).
-func socketAlive(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode()&os.ModeSocket != 0
-}
-
 // adminToken — вход владельца в дашборд: env IQD_ADMIN_TOKEN, иначе файл secrets/admin.token
-// (его создаёт `iqd install`, режим 0400). Пустое значение → дашборд закрыт.
+// (его создаёт `iqd install`: 0400 на Linux, protected DACL на Windows). Пустое значение → дашборд закрыт.
 func adminToken(dataDir string) string {
 	if v := os.Getenv("IQD_ADMIN_TOKEN"); v != "" {
 		return v

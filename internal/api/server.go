@@ -24,6 +24,7 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/config"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
 	"github.com/aqplatform/iqdeploymcp/internal/mcp"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 	"github.com/aqplatform/iqdeploymcp/internal/tools"
 	"github.com/aqplatform/iqdeploymcp/internal/web"
 )
@@ -41,8 +42,9 @@ type Server struct {
 	MCP      *mcp.Server
 	ExecOK   func() bool
 	Log      *slog.Logger
-	// Upstream — unix-socket исполнителя. Если задан, serve не обслуживает /mcp сам,
-	// а проксирует его целиком (заголовки и тело) исполнителю (IQD-ARCH-002).
+	// Upstream — локальный endpoint исполнителя (unix-socket на Linux, named pipe на Windows).
+	// Если задан, serve не обслуживает /mcp сам, а проксирует его целиком (заголовки и тело)
+	// исполнителю (IQD-ARCH-002).
 	Upstream string
 	// Pepper — нужен для создания ключей из дашборда (HMAC вне БД).
 	Pepper []byte
@@ -312,7 +314,7 @@ func (s *Server) adminProxy(mux *http.ServeMux) {
 				req.Header.Set(h, v)
 			}
 		}
-		resp, err := unixClient(s.Upstream).Do(req)
+		resp, err := endpointClient(s.Upstream).Do(req)
 		if err != nil {
 			writeJSONError(w, http.StatusBadGateway, "executor недоступен")
 			return
@@ -364,7 +366,7 @@ func (s *Server) proxyMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusRequestEntityTooLarge, "тело слишком велико")
 		return
 	}
-	client := unixClient(s.Upstream)
+	client := endpointClient(s.Upstream)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "http://executor/mcp", bytes.NewReader(body))
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, "executor недоступен")
@@ -392,27 +394,27 @@ func (s *Server) proxyMCP(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	unixMu    sync.Mutex
-	unixPools = map[string]*http.Client{}
+	endpointMu    sync.Mutex
+	endpointPools = map[string]*http.Client{}
 )
 
-// unixClient — клиент к unix-socket с общим пулом соединений.
-func unixClient(socket string) *http.Client {
-	unixMu.Lock()
-	defer unixMu.Unlock()
-	if c, ok := unixPools[socket]; ok {
+// endpointClient — клиент к локальному endpoint исполнителя (unix-socket или named pipe)
+// с общим пулом соединений.
+func endpointClient(endpoint string) *http.Client {
+	endpointMu.Lock()
+	defer endpointMu.Unlock()
+	if c, ok := endpointPools[endpoint]; ok {
 		return c
 	}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
+			return platform.DialEndpoint(ctx, endpoint)
 		},
 		MaxIdleConns:    4,
 		IdleConnTimeout: 30 * time.Second,
 	}
 	c := &http.Client{Transport: tr, Timeout: 60 * time.Second}
-	unixPools[socket] = c
+	endpointPools[endpoint] = c
 	return c
 }
 
@@ -507,14 +509,14 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 }
 
 // executorPing проверяет, что исполнитель отвечает (для /healthz).
-func executorPing(ctx context.Context, socket string) error {
+func executorPing(ctx context.Context, endpoint string) error {
 	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://executor/healthz", nil)
 	if err != nil {
 		return err
 	}
-	resp, err := unixClient(socket).Do(req)
+	resp, err := endpointClient(endpoint).Do(req)
 	if err != nil {
 		return err
 	}

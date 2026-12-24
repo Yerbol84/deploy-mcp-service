@@ -1,6 +1,7 @@
-// Package executor — привилегированный процесс: docker.sock, ledger-записи, секреты.
-// Слушает только unix-socket внутри каталога данных (IQD-ARCH-002) и ПОВТОРНО проверяет ключ
-// на каждом вызове: serve — не доверенная граница, а лишь транспорт (IQD-ARCH-003).
+// Package executor — привилегированный процесс: docker.sock (или named pipe Docker Desktop
+// на Windows), ledger-записи, секреты. Слушает только локальный endpoint внутри каталога
+// данных (IQD-ARCH-002, IQD-WIN-004) и ПОВТОРНО проверяет ключ на каждом вызове:
+// serve — не доверенная граница, а лишь транспорт (IQD-ARCH-003).
 package executor
 
 import (
@@ -8,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/aqplatform/iqdeploymcp/internal/api"
@@ -19,13 +20,14 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/docker"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
 	"github.com/aqplatform/iqdeploymcp/internal/mcp"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 	"github.com/aqplatform/iqdeploymcp/internal/runtime"
 	"github.com/aqplatform/iqdeploymcp/internal/secrets"
 	"github.com/aqplatform/iqdeploymcp/internal/tools"
 )
 
-// SocketPath — путь unix-socket исполнителя.
-func SocketPath(dataDir string) string { return filepath.Join(dataDir, "run", "executor.sock") }
+// Endpoint — локальный endpoint исполнителя (unix-socket на Linux, named pipe на Windows).
+func Endpoint(dataDir string) string { return platform.ExecutorEndpoint(dataDir) }
 
 // Run запускает исполнитель до отмены контекста.
 func Run(ctx context.Context, dataDir, dockerSock string, log *slog.Logger) error {
@@ -48,11 +50,9 @@ func Run(ctx context.Context, dataDir, dockerSock string, log *slog.Logger) erro
 	if err != nil {
 		return err
 	}
-	dc := docker.NewUnix(dockerSock)
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := dc.Ping(pingCtx); err != nil {
-		return fmt.Errorf("executor: docker недоступен (%s): %w", dockerSock, err)
+	dc := docker.NewEndpoint(dockerSock)
+	if err := waitDocker(ctx, dc, dockerSock); err != nil {
+		return err
 	}
 	eng := runtime.New(dc, l, store, dataDir)
 
@@ -86,13 +86,63 @@ func Run(ctx context.Context, dataDir, dockerSock string, log *slog.Logger) erro
 		ExecOK: deps.ExecOK, Log: log,
 		Pepper: pepper, AdminToken: os.Getenv("IQD_ADMIN_TOKEN"),
 	}
-	ln, err := listenUnix(SocketPath(dataDir))
+	ln, err := platform.ListenEndpoint(platform.ExecutorEndpoint(dataDir))
 	if err != nil {
 		return err
 	}
-	defer os.Remove(SocketPath(dataDir))
-	log.Info("executor", "socket", SocketPath(dataDir), "version", cfg.Version, "docker", dockerSock)
+	defer platform.CleanupEndpoint(platform.ExecutorEndpoint(dataDir))
+	log.Info("executor", "endpoint", platform.ExecutorEndpoint(dataDir), "transport", platform.ExecutorTransport(),
+		"version", cfg.Version, "docker", dockerSock)
 	return srv.ServeListener(ctx, ln)
+}
+
+// waitDocker ждёт готовности Docker при старте (IQD-WIN-007).
+// На Linux поведение прежнее — fail-fast после одной проверки; на Windows (автозапуск
+// после входа в систему) или при IQD_WAIT_DOCKER=1 — ограниченный retry.
+func waitDocker(ctx context.Context, dc *docker.Client, dockerSock string) error {
+	err := pingOnce(ctx, dc)
+	if err == nil {
+		return nil
+	}
+	if !platform.WaitForDockerOnStart() && os.Getenv("IQD_WAIT_DOCKER") != "1" {
+		return fmt.Errorf("executor: docker недоступен (%s): %w", dockerSock, err)
+	}
+	timeout := 120 * time.Second
+	if v, e := strconv.Atoi(envOr("IQD_WAIT_DOCKER_SECONDS", "120")); e == nil && v > 0 {
+		timeout = time.Duration(v) * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if ctx.Err() != nil {
+			return fmt.Errorf("executor: docker недоступен (%s): %w", dockerSock, err)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("executor: docker недоступен за %s (%s): %w", timeout, dockerSock, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("executor: docker недоступен (%s): %w", dockerSock, err)
+		case <-time.After(2 * time.Second):
+		}
+		if perr := pingOnce(ctx, dc); perr == nil {
+			return nil
+		} else {
+			err = perr
+		}
+	}
+}
+
+func pingOnce(ctx context.Context, dc *docker.Client) error {
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return dc.Ping(pingCtx)
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }
 
 // recoverOperations помечает операции, висевшие в работе на момент остановки.
@@ -113,21 +163,4 @@ func recoverOperations(ctx context.Context, l *ledger.Ledger, log *slog.Logger) 
 		log.Warn("операции восстановлены как NEEDS_HUMAN", "count", n)
 	}
 	return int(n), nil
-}
-
-// serveUnix поднимает HTTP поверх unix-socket с правами 0600 и закрывает его при выходе.
-func listenUnix(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, err
-	}
-	_ = os.Remove(path) // осиротевший сокет от прошлого запуска
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		return nil, err
-	}
-	return ln, nil
 }

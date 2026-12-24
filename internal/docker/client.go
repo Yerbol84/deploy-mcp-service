@@ -1,4 +1,5 @@
-// Package docker — минимальный клиент Docker Engine API по unix socket.
+// Package docker — минимальный клиент Docker Engine API по локальному endpoint
+// (unix socket на Linux, named pipe Docker Desktop на Windows).
 // Своя реализация вместо SDK: нужен маленький образ и полный контроль над аргументами
 // (IQD-ARCH-005: никакой оболочки, только массив аргументов и типизированные поля).
 package docker
@@ -18,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 )
 
 // Client — клиент Engine API.
@@ -32,6 +35,19 @@ func NewUnix(socket string) *Client {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", socket)
+		},
+		MaxIdleConns:    4,
+		IdleConnTimeout: 30 * time.Second,
+	}
+	return &Client{http: &http.Client{Transport: tr, Timeout: 0}, base: "http://docker"}
+}
+
+// NewEndpoint создаёт клиент к локальному Engine API по платформенному endpoint:
+// unix-socket на Linux, named pipe Docker Desktop на Windows (IQD-WIN-003).
+func NewEndpoint(endpoint string) *Client {
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return platform.DialEndpoint(ctx, endpoint)
 		},
 		MaxIdleConns:    4,
 		IdleConnTimeout: 30 * time.Second,

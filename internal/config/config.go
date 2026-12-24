@@ -1,5 +1,5 @@
 // Package config — базовая конфигурация процесса serve. Секреты (pepper, мастер-ключ) сюда не входят:
-// они читаются из файлов /etc/iqd с правами 0400 (IQD-SEC-009).
+// они читаются из файлов с правами 0400 на Linux и protected DACL на Windows (IQD-SEC-009, IQD-WIN-005).
 package config
 
 import (
@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 )
 
 const (
 	// DefaultVersion — версия протокола/продукта, видна в get_capabilities (AQ-MCP-014).
-	DefaultVersion = "0.2.1"
+	DefaultVersion = "0.3.0"
 	// MCPSpecPinned — закреплённая ревизия транспортной спецификации MCP (IQD-MCP-001).
 	MCPSpecPinned = "2025-11-25"
 	// MCPSpecOverview — обзор спецификации (2026-07-28), поддерживается как клиентская ревизия.
@@ -86,16 +88,14 @@ func ResolvePepperFrom(path string) ([]byte, error) {
 	return b, nil
 }
 
-// WriteSecretFile пишет секрет в файл 0400 атомарно (для установщика).
+// WriteSecretFile пишет секрет атомарно: 0400 на Linux, protected DACL на Windows (IQD-WIN-005).
 func WriteSecretFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o400); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return platform.WriteSecretFile(path, data)
+}
+
+// WritePrivateFile пишет приватный файл (config.json): 0600 на Linux, protected DACL на Windows.
+func WritePrivateFile(path string, data []byte) error {
+	return platform.WritePrivateFile(path, data)
 }
 
 // RandomHex — n байт в hex, для генерации pepper/мастер-ключа.

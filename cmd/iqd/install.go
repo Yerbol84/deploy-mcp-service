@@ -14,6 +14,7 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/docker"
 	"github.com/aqplatform/iqdeploymcp/internal/edge"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 )
 
 // install — мастер установки: «зашёл на сервер, запустил, получил адрес и ключ» (IQD-OPS-001).
@@ -21,7 +22,7 @@ import (
 // Вопросы — только про публикацию (домен/туннель); секреты не печатаются в лог, кроме bootstrap-ключа
 // (он показывается ОДИН раз, как того требует IQD-KEY-002).
 func install(ctx context.Context, dataDir string) error {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+	if err := platform.EnsurePrivateDir(dataDir); err != nil {
 		return err
 	}
 	out := os.Stdout
@@ -103,7 +104,8 @@ func install(ctx context.Context, dataDir string) error {
 	case "cloudflare":
 		dc := dockerClient()
 		r := &edge.Runner{D: dc, L: l, DataDir: dataDir,
-			ServeAddr: envOr("IQD_SERVE_URL", "http://iqd-serve:8080"), Network: envOr("IQD_EDGE_NETWORK", "host")}
+			ServeAddr: envOr("IQD_SERVE_URL", platform.EdgeServeAddrDefault()),
+			Network:   envOr("IQD_EDGE_NETWORK", platform.EdgeNetworkDefault())}
 		u, err := edge.SetupCloudflare(ctx, l, r, driver)
 		if err != nil {
 			return fmt.Errorf("edge cloudflare: %w", err)
@@ -112,7 +114,8 @@ func install(ctx context.Context, dataDir string) error {
 	case "quick-tunnel":
 		dc := dockerClient()
 		r := &edge.Runner{D: dc, L: l, DataDir: dataDir,
-			ServeAddr: envOr("IQD_SERVE_URL", "http://iqd-serve:8080"), Network: envOr("IQD_EDGE_NETWORK", "host")}
+			ServeAddr: envOr("IQD_SERVE_URL", platform.EdgeServeAddrDefault()),
+			Network:   envOr("IQD_EDGE_NETWORK", platform.EdgeNetworkDefault())}
 		u, err := edge.SetupQuick(ctx, l, r)
 		if err != nil {
 			return fmt.Errorf("edge quick-tunnel: %w", err)
@@ -133,13 +136,17 @@ func install(ctx context.Context, dataDir string) error {
 		fmt.Fprintf(out, "Внешний адрес: %s\n", url)
 		fmt.Fprintf(out, "MCP endpoint:  %s/mcp\n", url)
 	}
-	fmt.Fprintln(out, "Дашборд:       http://127.0.0.1:8080/ (локально) — вход токеном из secrets/admin.token")
+	fmt.Fprintln(out, "Дашборд:       http://"+platform.DefaultServeAddr()+"/ (локально) — вход токеном из secrets/admin.token")
 	if bootstrap != "" {
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, "Bootstrap-ключ (показывается ОДИН раз, сохраните):")
 		fmt.Fprintln(out, "  "+bootstrap)
 	}
-	fmt.Fprintln(out, "Команда запуска: docker compose up -d")
+	if platform.IsWindows() {
+		fmt.Fprintln(out, `Команда запуска: .\run_local.ps1 up`)
+	} else {
+		fmt.Fprintln(out, "Команда запуска: docker compose up -d")
+	}
 	return nil
 }
 
@@ -157,7 +164,7 @@ func quoteAll(ss []string) []string {
 func timeNowPlusDays(d int) time.Time { return time.Now().UTC().AddDate(0, 0, d) }
 
 func dockerClient() *docker.Client {
-	return docker.NewUnix(envOr("IQD_DOCKER_SOCK", "/var/run/docker.sock"))
+	return docker.NewEndpoint(platform.DockerEndpoint())
 }
 
 func writeConfig(dataDir string, cfg config.Config) error {
@@ -165,5 +172,5 @@ func writeConfig(dataDir string, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dataDir, "config.json"), append(raw, '\n'), 0o600)
+	return config.WritePrivateFile(filepath.Join(dataDir, "config.json"), append(raw, '\n'))
 }

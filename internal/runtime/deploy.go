@@ -109,6 +109,11 @@ func (e *Engine) Deploy(ctx context.Context, req DeployRequest) (DeployResult, e
 		}
 		return DeployResult{OperationID: op.ID, Status: "FAILED_SAFE", Step: "authorize"}, err
 	}
+	if err := CheckPlatform(rel.Manifest); err != nil {
+		_ = e.SetOperation(ctx, op.ID, "FAILED_SAFE", "authorize",
+			map[string]string{"code": CodeUnsupportedOnPlatform, "reason": err.Error()})
+		return DeployResult{OperationID: op.ID, Status: "FAILED_SAFE", Step: "authorize"}, err
+	}
 	if err := e.CheckGrants(ctx, rel.Manifest); err != nil {
 		_ = e.SetOperation(ctx, op.ID, "NEEDS_HUMAN", "authorize",
 			map[string]string{"code": "GRANT_REQUIRED", "reason": err.Error()})
@@ -155,6 +160,8 @@ func classify(err error) (status, step string) {
 		return "NEEDS_HUMAN", "authorize"
 	case strings.Contains(msg, "APPROVAL_REQUIRED"):
 		return "NEEDS_HUMAN", "approval"
+	case strings.Contains(msg, CodeUnsupportedOnPlatform):
+		return "FAILED_SAFE", "authorize"
 	default:
 		return "FAILED_SAFE", "runtime"
 	}
@@ -167,6 +174,9 @@ func (e *Engine) deploy(ctx context.Context, op Operation, req DeployRequest, en
 	}
 	if rel.Product != req.ProductID {
 		return DeployResult{}, fmt.Errorf("deploy: релиз принадлежит другому продукту")
+	}
+	if err := CheckPlatform(rel.Manifest); err != nil {
+		return DeployResult{}, err
 	}
 	m := rel.Manifest
 

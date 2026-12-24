@@ -162,6 +162,11 @@ func toolValidateRelease(d Deps) mcp.Tool {
 				}
 				return mcp.Fail(c.Trace, steps...), nil
 			}
+			if perr := runtime.CheckPlatform(m); perr != nil {
+				return mcp.Fail(c.Trace, mcp.StepErr{Code: runtime.CodeUnsupportedOnPlatform, Stage: "validate",
+					Reason: perr.Error(), RequiredAction: "использовать bridge-сеть (network.host не поддерживается на Windows)",
+					DocRef: "IQD-WIN-011"}), nil
+			}
 			h, _ := manifest.Hash(m)
 			return mcp.OK(c.Trace, map[string]any{"ok": true, "manifest_hash": h,
 				"profile": m.Profile, "version": m.Version, "trace_id": c.Trace},
@@ -196,6 +201,11 @@ func toolRegisterRelease(d Deps) mcp.Tool {
 						RequiredAction: "исправить манифест", DocRef: e.DocRef})
 				}
 				return mcp.Fail(c.Trace, steps...), nil
+			}
+			if perr := runtime.CheckPlatform(m); perr != nil {
+				return mcp.Fail(c.Trace, mcp.StepErr{Code: runtime.CodeUnsupportedOnPlatform, Stage: "register",
+					Reason: perr.Error(), RequiredAction: "использовать bridge-сеть (network.host не поддерживается на Windows)",
+					DocRef: "IQD-WIN-011"}), nil
 			}
 			if !c.Key.AllowsProduct(m.ProductID) {
 				return mcp.Fail(c.Trace, notFound("продукт")), nil

@@ -6,10 +6,10 @@ import (
 	"os"
 	"runtime"
 	"sort"
-	"syscall"
 	"time"
 
 	"github.com/aqplatform/iqdeploymcp/internal/mcp"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 )
 
 func toolCapabilities(d Deps) mcp.Tool {
@@ -82,6 +82,14 @@ func capabilities(ctx context.Context, d Deps) *mcp.ToolResult {
 			"mode": d.Cfg.Edge.Mode, "host": d.Cfg.Edge.Host, "url": d.Cfg.Edge.URL,
 			"stability": edgeStability(d.Cfg.Edge.Mode),
 		},
+		// Платформа хоста: Linux (compose) или Windows (нативные iqd.exe + Docker Desktop,
+		// IQD-WIN-001…014). network.host на Windows гейтится (IQD-WIN-011).
+		"platform": map[string]any{
+			"os":                 runtime.GOOS,
+			"arch":               runtime.GOARCH,
+			"host_network":       platform.SupportsHostNetwork(),
+			"executor_transport": platform.ExecutorTransport(),
+		},
 		"scope": map[string]any{
 			"name": c.Key.Name, "role": c.Key.Role, "products": c.Key.Products,
 			"environments": c.Key.Environments, "capabilities": SortedCaps(c.Key.Caps),
@@ -129,17 +137,7 @@ func toolNodeHealth(d Deps) mcp.Tool {
 	}
 }
 
-func diskUsage(path string) (int, uint64) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, 0
-	}
-	used := st.Blocks - st.Bavail
-	if st.Blocks == 0 {
-		return 0, 0
-	}
-	return int(used * 100 / st.Blocks), st.Bavail * uint64(st.Bsize)
-}
+func diskUsage(path string) (int, uint64) { return platform.DiskUsage(path) }
 
 func nodeHealth(ctx context.Context, d Deps) *mcp.ToolResult {
 	c := callOf(ctx)
@@ -192,7 +190,7 @@ func integrationCheck(ctx context.Context, d Deps) *mcp.ToolResult {
 	st, err := os.Stat(d.Cfg.DataDir)
 	add("data_dir", err == nil && st.IsDir(), d.Cfg.DataDir)
 	execOK := d.ExecOK != nil && d.ExecOK()
-	add("executor", execOK, "unix socket исполнителя")
+	add("executor", execOK, platform.ExecutorTransport()+" исполнителя")
 	add("edge", d.Cfg.Edge.Mode != "disabled", d.Cfg.Edge.Mode)
 	allOK := true
 	for _, ch := range checks {

@@ -18,6 +18,7 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/docker"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
 	"github.com/aqplatform/iqdeploymcp/internal/manifest"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 	"github.com/aqplatform/iqdeploymcp/internal/secrets"
 )
 
@@ -40,7 +41,7 @@ type Engine struct {
 func New(d *docker.Client, l *ledger.Ledger, s *secrets.Store, dataDir string) *Engine {
 	self := ""
 	host := "127.0.0.1"
-	if _, err := os.Stat("/.dockerenv"); err == nil {
+	if platform.IsContainer() {
 		// Внутри контейнера: имя хоста = id контейнера, а порты хоста — на host.docker.internal.
 		self, _ = os.Hostname()
 		host = "host.docker.internal"
@@ -164,6 +165,23 @@ func (e *Engine) WaitHealthy(ctx context.Context, containerID string, m manifest
 				return nil
 			}
 			last = "heartbeat: " + healthStatus(ct)
+		} else if !platform.ContainerIPReachable() {
+			// Windows-native executor (IQD-WIN-013): IP контейнера из WSL2 VM недостижим.
+			// 1) published-порт на loopback хоста; 2) разовый probe-контейнер в edge-сети продукта.
+			if hp := hostPort(published); hp != 0 {
+				if err := probe(ctx, m.Health.Type, e.HostLoopback, hp, path, expect); err == nil {
+					return nil
+				} else {
+					last = err.Error()
+				}
+			} else if err := e.probeViaContainer(ctx, m, containerID, port, path, expect); err == nil {
+				return nil
+			} else {
+				last = err.Error()
+			}
+			if ct.State.Health != nil && ct.State.Health.Status == "healthy" {
+				return nil
+			}
 		} else {
 			probeHost, probePort := containerIP(ct), port
 			if m.Network.Host {

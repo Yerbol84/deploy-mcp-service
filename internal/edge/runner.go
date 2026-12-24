@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/aqplatform/iqdeploymcp/internal/docker"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 )
 
 // Имена в edge_state (ledger).
@@ -56,7 +58,7 @@ func (r *Runner) network() string {
 	if r.Network != "" {
 		return r.Network
 	}
-	return "host"
+	return platform.EdgeNetworkDefault()
 }
 
 // ensureImage — образ cloudflared есть локально или тянем из реестра.
@@ -71,7 +73,7 @@ func (r *Runner) serveAddr() string {
 	if r.ServeAddr != "" {
 		return r.ServeAddr
 	}
-	return "http://iqd-serve:8080"
+	return platform.EdgeServeAddrDefault()
 }
 
 const edgeContainer = "iqd-cloudflared"
@@ -126,24 +128,17 @@ func (r *Runner) QuickTunnel(ctx context.Context) (string, error) {
 }
 
 // NamedTunnel запускает named tunnel по токену из файла (токен не в argv, IQD-SEC-009).
-// tokenFile — путь на хосте (монтируется в контейнер :ro как /run/secrets/tunnel).
+// Linux: tokenFile монтируется в контейнер :ro как /run/secrets/tunnel.
+// Windows (IQD-WIN-012): токен передаётся через env TUNNEL_TOKEN — bind-mount с
+// Windows-пути не используется; cloudflared запускается без --token-file.
 func (r *Runner) NamedTunnel(ctx context.Context, tokenFile string) error {
 	_ = r.D.ForceRemove(ctx, edgeContainer)
 	if err := r.ensureImage(ctx); err != nil {
 		return err
 	}
-	spec := docker.ContainerSpec{
-		Name:     edgeContainer,
-		Image:    r.image(),
-		Cmd:      []string{"tunnel", "--no-autoupdate", "--loglevel", "info", "run", "--token-file", "/run/secrets/tunnel"},
-		Labels:   map[string]string{"iqd.managed": "true", "iqd.role": "edge", "iqd.edge": "cloudflare"},
-		Binds:    []string{tokenFile + ":/run/secrets/tunnel:ro"},
-		ReadOnly: true,
-	}
-	if r.network() == "host" {
-		spec.HostNetwork = true
-	} else {
-		spec.Networks = []string{r.network()}
+	spec, err := r.namedTunnelSpec(tokenFile, platform.IsWindows())
+	if err != nil {
+		return err
 	}
 	if _, err := r.D.CreateContainer(ctx, spec); err != nil {
 		return err
@@ -153,6 +148,33 @@ func (r *Runner) NamedTunnel(ctx context.Context, tokenFile string) error {
 		return err
 	}
 	return nil
+}
+
+// namedTunnelSpec собирает спецификацию контейнера named tunnel (windows — платформенная ветка).
+func (r *Runner) namedTunnelSpec(tokenFile string, windows bool) (docker.ContainerSpec, error) {
+	spec := docker.ContainerSpec{
+		Name:     edgeContainer,
+		Image:    r.image(),
+		Cmd:      []string{"tunnel", "--no-autoupdate", "--loglevel", "info", "run", "--token-file", "/run/secrets/tunnel"},
+		Labels:   map[string]string{"iqd.managed": "true", "iqd.role": "edge", "iqd.edge": "cloudflare"},
+		Binds:    []string{tokenFile + ":/run/secrets/tunnel:ro"},
+		ReadOnly: true,
+	}
+	if windows {
+		raw, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return spec, fmt.Errorf("edge: токен туннеля: %w", err)
+		}
+		spec.Binds = nil
+		spec.Env = []string{"TUNNEL_TOKEN=" + strings.TrimSpace(string(raw))}
+		spec.Cmd = []string{"tunnel", "--no-autoupdate", "--loglevel", "info", "run"}
+	}
+	if r.network() == "host" {
+		spec.HostNetwork = true
+	} else {
+		spec.Networks = []string{r.network()}
+	}
+	return spec, nil
 }
 
 // StopEdge останавливает/удаляет контейнер edge (смена драйвера, `iqd edge off`).

@@ -1,4 +1,5 @@
-// Package cli — операторские команды `iqd cli …`. Работают локально на узле (root), не через MCP.
+// Package cli — операторские команды `iqd cli …`. Работают локально на узле (на Linux — от root,
+// на Windows — от пользователя-владельца данных), не через MCP.
 package cli
 
 import (
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/grants"
 	"github.com/aqplatform/iqdeploymcp/internal/ingress"
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
+	"github.com/aqplatform/iqdeploymcp/internal/platform"
 )
 
 // Run выполняет подкоманду.
@@ -51,22 +54,22 @@ func Run(ctx context.Context, dataDir string, args []string, out io.Writer) erro
 }
 
 func open(ctx context.Context, dataDir string) (*ledger.Ledger, error) {
-	return ledger.Open(ctx, dataDir+"/ledger.sqlite")
+	return ledger.Open(ctx, filepath.Join(dataDir, "ledger.sqlite"))
 }
 
 func initNode(dataDir string, out io.Writer) error {
-	if err := os.MkdirAll(dataDir+"/secrets", 0o700); err != nil {
+	if err := platform.EnsurePrivateDir(filepath.Join(dataDir, "secrets")); err != nil {
 		return err
 	}
 	pepper := config.RandomHex(32)
-	if err := config.WriteSecretFile(dataDir+"/secrets/pepper", []byte(pepper+"\n")); err != nil {
+	if err := config.WriteSecretFile(filepath.Join(dataDir, "secrets", "pepper"), []byte(pepper+"\n")); err != nil {
 		return err
 	}
 	master := config.RandomHex(32)
-	if err := config.WriteSecretFile(dataDir+"/secrets/master.key", []byte(master+"\n")); err != nil {
+	if err := config.WriteSecretFile(filepath.Join(dataDir, "secrets", "master.key"), []byte(master+"\n")); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Созданы pepper и master.key в %s/secrets (0400). Сохраните офлайн-копию (IQD-OPS-009).\n", dataDir)
+	fmt.Fprintf(out, "Созданы pepper и master.key в %s/secrets (%s). Сохраните офлайн-копию (IQD-OPS-009).\n", dataDir, platform.SecretProtection())
 	return nil
 }
 
@@ -270,10 +273,10 @@ func edgeCommand(ctx context.Context, dataDir string, args []string, out io.Writ
 		return err
 	}
 	defer l.Close()
-	dc := docker.NewUnix(envOr("IQD_DOCKER_SOCK", "/var/run/docker.sock"))
+	dc := docker.NewEndpoint(platform.DockerEndpoint())
 	r := &edge.Runner{D: dc, L: l, DataDir: dataDir,
-		ServeAddr: envOr("IQD_SERVE_URL", "http://iqd-serve:8080"),
-		Network:   envOr("IQD_EDGE_NETWORK", "host")}
+		ServeAddr: envOr("IQD_SERVE_URL", platform.EdgeServeAddrDefault()),
+		Network:   envOr("IQD_EDGE_NETWORK", platform.EdgeNetworkDefault())}
 	switch args[0] {
 	case "status":
 		st := edge.LoadStatus(ctx, l)
