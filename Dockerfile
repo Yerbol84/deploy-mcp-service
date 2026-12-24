@@ -1,7 +1,7 @@
 # IQDeployMCP — один бинарник, минимальный runtime (IQD-STK-014).
 # multi-stage, статическая сборка, непривилегированный пользователь, read-only ФС.
 FROM golang:1.26-alpine AS build
-ARG VERSION=0.4.0
+ARG VERSION=0.5.0
 WORKDIR /src
 ARG GOPROXY=https://goproxy.io,direct https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}

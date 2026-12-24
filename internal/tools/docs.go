@@ -5,19 +5,215 @@ func Docs() map[string]string {
 	return docs
 }
 
+// DocMeta — карточка документа для дашборда (группа и заголовок, IQD-DASH-011).
+type DocMeta struct {
+	Slug  string `json:"slug"`
+	Title string `json:"title"`
+	Group string `json:"group"`
+}
+
+// DocList — упорядоченный список встроенных документов для экрана «Документация».
+func DocList() []DocMeta {
+	return []DocMeta{
+		{"quickstart", "Быстрый старт", "Начало"},
+		{"products", "Жизненный цикл продукта", "Продукты и деплой"},
+		{"deploy-ui", "Деплой из дашборда", "Продукты и деплой"},
+		{"disable", "Выключение и заглушка", "Продукты и деплой"},
+		{"deploy", "Выкладка (контракт)", "Продукты и деплой"},
+		{"migrations", "Миграции", "Продукты и деплой"},
+		{"edge", "Публикация и домены", "Продукты и деплой"},
+		{"keys", "Ключи и scopes", "Доступ и безопасность"},
+		{"agent-protocol", "Протокол агента", "Доступ и безопасность"},
+		{"platforms", "Linux и Windows", "Платформы"},
+		{"upgrade", "Обновление IQD", "Платформы"},
+		{"errors", "Коды ошибок", "Ошибки"},
+	}
+}
+
 var docs = map[string]string{
+	"quickstart": `# Быстрый старт
+
+## Установка
+
+- **Linux:** ` + "`./run_local.sh up`" + ` — поднимает serve, executor и ledger в Docker Compose. Токен владельца создаётся в ` + "`var/lib/iqd/secrets/admin.token`" + `.
+- **Windows 10 (22H2+) / 11:** ` + "`powershell -ExecutionPolicy Bypass -File scripts\\windows\\install.ps1`" + ` — нативные ` + "`bin\\iqd.exe`" + ` (serve + executor) и Docker Desktop. Данные: ` + "`%LOCALAPPDATA%\\IQDeployMCP`" + `, токен: ` + "`secrets\\admin.token`" + `.
+
+## Вход в дашборд
+
+1. Откройте дашборд: Linux — ` + "`http://127.0.0.1:8080`" + `, Windows — ` + "`http://127.0.0.1:18880`" + `.
+2. Введите токен владельца из файла ` + "`secrets/admin.token`" + ` (или переменную ` + "`IQD_ADMIN_TOKEN`" + `).
+3. Сессия — подписанная HttpOnly cookie на 12 часов. Программные клиенты могут использовать ` + "`Authorization: Bearer <токен>`" + ` на ` + "`/api/*`" + `.
+
+## Первый ключ для агента
+
+1. Раздел **Доступ → Scopes** — создайте scope (роль, продукты, capabilities).
+2. Раздел **Доступ → Ключи** — создайте ключ: секрет показывается один раз.
+3. Агент ходит на ` + "`POST /mcp`" + ` с заголовком ` + "`Authorization: Bearer iqd_mcp_…`" + `.
+
+## Первый деплой
+
+Раздел **Деплой → Образ из реестра**: укажите ` + "`redis:7-alpine`" + ` или ` + "`repo/image@sha256:…`" + `, проверьте образ, заполните манифест и нажмите «Зарегистрировать и выложить».
+`,
+	"products": `# Жизненный цикл продукта
+
+1. **Создание** — автоматически при регистрации релиза из дашборда (политика ` + "`signed`" + `) или инструментом ` + "`create_product`" + `.
+2. **Секреты** — карточка продукта → вкладка «Секреты» (или ` + "`set_secret`" + `). Значения шифруются AEAD и никогда не показываются.
+3. **Релиз** — манифест ` + "`iqd/v1`" + ` с образом, закреплённым по digest. Регистрация неизменяема: ` + "`release_id = rel_<hash>`" + `.
+4. **Выкладка** — ` + "`validate_release → register_release → deploy_release`" + `. Слоты ` + "`a`" + `/` + "`b`" + `: новый контейнер поднимается рядом, проверяется health, затем переключается upstream.
+5. **Операции** — шаги и журнал видны в разделе «Операции»; ошибки содержат ` + "`code`" + `, ` + "`reason`" + `, ` + "`required_action`" + `.
+6. **Откат** — карточка продукта → вкладка «Релизы» → «Откатить» (или ` + "`rollback_release`" + `). Откат на несовместимую схему БД запрещён.
+7. **Выключение** — кнопка «Выключить» с подтверждением: контейнеры останавливаются, пользователи видят заглушку 503.
+
+Состояния продукта в дашборде: **Работает**, **Выключен владельцем**, **Заморожен**, **Деградация**, **Ошибка** (нет активного релиза).
+`,
+	"deploy-ui": `# Деплой из дашборда
+
+## Образ из реестра
+
+1. Введите ссылку: ` + "`redis:7-alpine`" + ` или ` + "`ghcr.io/org/app@sha256:…`" + `.
+2. «Проверить образ» — IQD выполняет pull и inspect, возвращает digest, размер и платформу. Digest фиксируется в манифесте: тег без digest не принимается.
+3. Заполните форму: продукт, версия, профиль, порт, health, домены, ресурсы, env/secret_ref, БД.
+4. Предпросмотр JSON-манифеста обновляется на лету. «Проверить» вызывает ` + "`validate_release`" + ` (форма, платформа, гранты).
+5. «Зарегистрировать и выложить» — ` + "`register_release`" + ` → ` + "`deploy_release`" + ` → карточка операции.
+
+## Ограничения
+
+- Домены требуют гранта ` + "`domain`" + ` (раздел «Доступ → Гранты»).
+- ` + "`network.host`" + ` недоступен на Windows: ` + "`UNSUPPORTED_ON_PLATFORM`" + `.
+- Git-репозиторий — **этап 2 (work 017)**, в 0.5.0 недоступен и не имитируется.
+- Деплой выключенного владельцем продукта разрешён: флаг и заглушка остаются, после включения заработает новый слот.
+`,
+	"disable": `# Выключение и заглушка
+
+## Что делает «Выключить»
+
+- Записывает состояние ` + "`product_state=disabled`" + ` (edge_state) и файл-флаг ` + "`flags/<product>.on`" + `.
+- Перегенерирует Caddyfile: для домена продукта запросы получают **HTTP 503**, ` + "`Retry-After`" + `, ` + "`Cache-Control: no-store`" + ` и страницу-заглушку.
+- Останавливает контейнеры приложения. База данных остаётся запущенной, тома, релизы, секреты и ключи сохраняются.
+- Пишет событие ` + "`product.disable`" + ` в аудит.
+
+## Что видит пользователь
+
+Страница «Сервис временно выключен владельцем» (встроенный шаблон). Владелец может задать свой текст: карточка продукта → «Настройки» → «Страница-заглушка». HTML санитизируется: разрешены заголовки, абзацы, списки, ссылки http(s)/mailto; скрипты, стили, формы и внешние ресурсы вырезаются.
+
+## Включение
+
+«Включить» снимает флаг, запускает контейнер активного слота, ждёт health до 60 секунд и переключает трафик. При неудаче продукт остаётся в состоянии «Деградация», повтор возможен.
+
+## Ограничения
+
+- Заглушка работает только для продуктов с доменом через Caddy. Продукт без домена при выключении просто недоступен (UI предупреждает об этом в диалоге).
+- Пока на продукте идёт операция, выключение и включение запрещены: ` + "`OPERATION_IN_PROGRESS`" + ` (409).
+- Повторное выключение идемпотентно.
+`,
+	"deploy": `# Выкладка (контракт)
+
+Профили: ` + "`stateless_web_api`" + `, ` + "`stateless_with_external_db`" + `, ` + "`stateful_with_bundled_db`" + `, ` + "`static_frontend`" + `, ` + "`worker_service`" + `.
+Образ задаётся только по digest ` + "`sha256:…`" + `; платформа ` + "`linux/amd64`" + ` или ` + "`linux/arm64`" + `.
+БД: bundled PostgreSQL (контейнер ` + "`iqd-<product>-<env>-db`" + `, роли app/migrator, URL в ` + "`db.url_env`" + `) или external PostgreSQL (секрет ` + "`<product>/db_url`" + `).
+Домены и ` + "`depends_on`" + ` требуют гранта администратора (` + "`GRANT_REQUIRED`" + `).
+Платформы хоста: Linux (compose) и Windows (нативные ` + "`iqd.exe`" + ` + Docker Desktop, IQD-WIN); на Windows ` + "`network.host`" + ` не поддерживается (` + "`UNSUPPORTED_ON_PLATFORM`" + `).
+`,
+	"migrations": `# Миграции
+
+` + "`db.lifecycle`" + `: ` + "`runner`" + ` (по умолчанию) или ` + "`app`" + `. Миграции выполняются для ` + "`stateful_with_bundled_db`" + ` и external с ` + "`db.migrate_command`" + `.
+Мигратор получает migrator URL (роль migrator для bundled, секрет ` + "`db_url`" + ` для external); без ` + "`migrate_command`" + ` миграции пропускаются.
+Откат на релиз с несовместимой схемой запрещён: ` + "`ROLLBACK_INCOMPATIBLE`" + `.
+`,
+	"edge": `# Публикация и домены
+
+Режимы: ` + "`disabled`" + ` | ` + "`direct`" + ` | ` + "`cloudflare`" + ` | ` + "`quick-tunnel`" + `.
+Вход продуктов по доменам — Caddy-контейнер ` + "`iqd-edge`" + ` на ` + "`127.0.0.1:18080`" + ` (HTTP; TLS терминирует cloudflared). Caddyfile генерируется из ledger.
+Заглушка: ` + "`@maintenance file`" + ` → ` + "`503`" + ` с ` + "`Retry-After`" + ` и ` + "`Cache-Control: no-store`" + `, страница ` + "`pages/<product>/maintenance.html`" + `.
+Quick-tunnel проверяется снаружи (DNS + ` + "`/healthz`" + `); итог виден в «Система → Edge».
+`,
+	"keys": `# Ключи и scopes
+
+Формат ` + "`iqd_mcp_<role>_<prefix>_<secret>`" + `; секрет показывается один раз и не хранится в открытом виде (HMAC с pepper).
+Scope ограничивает продукты, окружения и capabilities (` + "`deploy:execute`" + `, ` + "`release:register`" + `, ` + "`deploy:rollback`" + `, ` + "`logs:read`" + `, ` + "`secret:write`" + `).
+Отзыв ключа необратим и действует со следующего вызова. Ключи создаются в «Доступ → Ключи», scopes — в «Доступ → Scopes».
+`,
 	"agent-protocol": `# Протокол агента
 
 1. ` + "`get_capabilities`" + ` — что умеет узел и что разрешаешь *ты* (scope ключа).
 2. ` + "`get_node_health`" + `, ` + "`integration_check`" + ` — состояние узла.
-3. ` + "`get_deploy_checklist`" + ` (ворк 004) — порядок шагов для продукта.
-4. ` + "`validate_release`" + ` → ` + "`plan_release`" + ` → ` + "`deploy_release`" + ` → опрос ` + "`get_operation`" + `.
+3. ` + "`get_deploy_checklist`" + ` — порядок шагов для продукта.
+4. ` + "`validate_release`" + ` → ` + "`register_release`" + ` → ` + "`deploy_release`" + ` → опрос ` + "`get_operation`" + `.
 5. На ` + "`APPROVAL_REQUIRED`" + ` или ` + "`NEEDS_HUMAN`" + ` — остановиться и передать человеку ссылку.
 
 Агент никогда не подписывает за человека и не обходит отказы. Ошибки машиночитаемы (code/stage/severity).
 `,
-	"deploy":     "# Выкладка\n\nПрофили: stateless_web_api, stateless_with_external_db, stateful_with_bundled_db, static_frontend, worker_service.\nБД: bundled PostgreSQL (контейнер iqd-<product>-<env>-db, роли app/migrator, URL в db.url_env) или external PostgreSQL (секрет <product>/db_url).\nДомены и depends_on требуют гранта admin (GRANT_REQUIRED). См. canon/03, 05.\nПлатформы хоста: Linux (compose) и Windows (нативные iqd.exe + Docker Desktop, IQD-WIN); на Windows network.host не поддерживается (UNSUPPORTED_ON_PLATFORM).\n",
-	"keys":       "# Ключи\n\nФормат `iqd_mcp_<role>_<prefix>_<secret>`; показ один раз; scope ограничивает продукты и capabilities.\n",
-	"migrations": "# Миграции\n\nlifecycle runner|app; stateful_with_bundled_db и external с db.migrate_command. Мигратор получает migrator URL (роль migrator для bundled, секрет db_url для external); без migrate_command миграции пропускаются.\n",
-	"edge":       "# Публикация\n\nРежимы disabled | direct | cloudflare | quick-tunnel. Вход продуктов по доменам — Caddy-контейнер iqd-edge на 127.0.0.1:18080 (HTTP; TLS терминирует cloudflared), конфиг генерируется из ledger; заглушка 503 с Retry-After и no-store.\n",
+	"platforms": `# Linux и Windows
+
+## Linux
+
+- Процессы в Docker Compose: ` + "`serve`" + ` (порт 8080) и ` + "`executor`" + ` (unix-socket в каталоге данных).
+- Каталог данных по умолчанию: ` + "`./var/lib/iqd`" + `.
+- ` + "`network.host`" + ` поддержан; executor видит IP контейнеров в bridge-сетях.
+
+## Windows
+
+- Нативные ` + "`iqd.exe`" + `: ` + "`serve`" + ` (127.0.0.1:18880) и ` + "`executor`" + ` (named pipe), Docker — Docker Desktop (WSL2).
+- Каталог данных: ` + "`%LOCALAPPDATA%\\IQDeployMCP`" + `; секреты защищены DACL.
+- Уровни поддержки: Windows 11 / Windows 10 22H2+ — ` + "`supported`" + `; Windows 10 19041–19044 — ` + "`unsupported`" + ` (работает с предупреждением); остальное — ` + "`rejected`" + `.
+- ` + "`network.host`" + ` недоступен (` + "`UNSUPPORTED_ON_PLATFORM`" + `); stateful с bundled PostgreSQL — экспериментально.
+- Проверка снаружи quick-tunnel: DNS + ` + "`/healthz`" + `; итог — в «Система → Edge» и ` + "`iqd cli edge quick`" + `.
+`,
+	"upgrade": `# Обновление IQD
+
+## Подготовка
+
+1. Сделайте бэкап каталога данных (ledger, секреты, config.json, edge, pages, flags).
+2. Убедитесь, что нет активных операций (раздел «Операции»).
+
+## Linux
+
+` + "```" + `
+docker compose pull && docker compose up -d
+` + "```" + `
+
+## Windows
+
+1. ` + "`.\\run_local.ps1 down`" + `
+2. Замените ` + "`bin\\iqd.exe`" + ` (или пересоберите: ` + "`scripts\\windows\\install.ps1 -Rebuild`" + `).
+3. ` + "`.\\run_local.ps1 up`" + `
+
+## Совместимость
+
+Схема ledger защищена хэшем (` + "`schema_sha256`" + `) и не меняется между 0.4.0 и 0.5.0: продукты, релизы, ключи, секреты и аудит сохраняются. ` + "`config.json`" + ` хранит только параметры edge — версия и пути берутся из бинарника.
+`,
+	"errors": `# Коды ошибок
+
+## OPERATION_IN_PROGRESS (409)
+
+На продукте уже идёт операция (деплой, откат, ручное разрешение). Дождитесь завершения — раздел «Операции».
+
+## IDEMPOTENCY_CONFLICT (409)
+
+Ключ идемпотентности или версия релиза уже использованы с другим содержимым. Измените версию или повторите с новым ключом.
+
+## GRANT_REQUIRED (409)
+
+Манифест использует домен или сетевую зависимость без гранта. Выдайте грант в «Доступ → Гранты» (domain/network).
+
+## UNSUPPORTED_ON_PLATFORM
+
+` + "`network.host`" + ` не поддержан на Windows — используйте bridge-сеть (` + "`network.host: false`" + `).
+
+## FROZEN (409)
+
+Продукт заморожен: выкладки запрещены. Снимите заморозку в карточке продукта или «Доступ → Заморозка».
+
+## IMAGE_NOT_PINNED / MANIFEST_INVALID
+
+Образ не закреплён по digest или манифест нарушает контракт. Проверьте образ кнопкой «Проверить образ» и исправьте поля по списку ошибок.
+
+## ROLLBACK_INCOMPATIBLE
+
+Схема БД несовместима с откатываемым релизом. Выпустите новый релиз с совместимой схемой.
+
+## NEEDS_HUMAN
+
+Операция требует решения человека (грант, ручная проверка). Откройте операцию и нажмите «Разрешить вручную» с заметкой.
+`,
 }

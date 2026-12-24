@@ -237,7 +237,7 @@ func toolReadDoc(d Deps) mcp.Tool {
 		Name:        "read_doc",
 		Title:       "Читать документ",
 		Description: "Возвращает встроенный документ по slug из list_docs.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"slug":{"type":"string","enum":["deploy","keys","migrations","edge","agent-protocol"]}},"required":["slug"],"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"slug":{"type":"string","enum":["quickstart","products","deploy-ui","disable","deploy","migrations","edge","keys","agent-protocol","platforms","upgrade","errors"]}},"required":["slug"],"additionalProperties":false}`),
 		Handler: func(ctx context.Context, raw json.RawMessage) (*mcp.ToolResult, *mcp.Error) {
 			c := callOf(ctx)
 			var in struct {

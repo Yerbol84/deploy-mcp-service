@@ -155,6 +155,46 @@ docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge off
 за HTTPS-прокси туннеля (`X-Forwarded-Proto: https`) и по TLS — с `Secure` (ADR-114).
 Для автоматизации `/api/*` по-прежнему принимает `Authorization: Bearer <IQD_ADMIN_TOKEN>`.
 
+## Дашборд: мониторинг и управление (0.5.0, work 016)
+
+Дашборд встроен в бинарник (CSP `default-src 'self'`, без CDN и сборки) и работает одинаково
+на Linux и Windows; данные и действия идут только через admin-API исполнителя (`serve`
+проксирует, docker.sock у `serve` нет).
+
+- **Обзор** — счётчики продуктов по состояниям (`active/disabled/degraded/frozen/failed`),
+  здоровье узла (executor, Docker, edge, диск), активные операции, последние события аудита.
+- **Продукты** — список с поиском/фильтрами и карточка: состояние, активный релиз/слот/домен,
+  контейнеры (статус, health, restarts, uptime), CPU/память (one-shot stats, кэш 2 с),
+  БД (режим/схема), логи, релизы, операции, секреты (только запись).
+- **Выключить/включить продукт — одна кнопка с подтверждением** (последствия и предупреждение,
+  если у продукта нет домена). Выключение идемпотентно, пишется в аудит (`product.disable` /
+  `product.enable`, `via=dashboard`), при активной операции возвращает `409 OPERATION_IN_PROGRESS`.
+  Контейнеры приложения останавливаются, БД, релизы, ключи и данные сохраняются.
+- **Заглушка для пользователя:** выключенный продукт с доменом отвечает `503` со страницей
+  «выключен владельцем» (`Retry-After`, `Cache-Control: no-store`), а не ошибкой соединения;
+  сайт остаётся в конфигурации Caddy, флаг — `flags/<product>.on` + `edge_state`. Владелец может
+  задать свой HTML заглушки (санитайзер: белый список тегов, без скриптов/стилей/iframe).
+- **Деплой → «Образ из реестра»** — pull + inspect до регистрации (pin by digest), форма
+  манифеста с живым предпросмотром, `validate → register → deploy` и прогресс операции.
+  Вкладка «Git-репозиторий» — этап 2 (work 017), честно помечена «недоступно» и не имитируется.
+- **Документация** — 12 встроенных документов (быстрый старт, продукты, деплой из дашборда,
+  выключение/заглушка, контракт выкладки, миграции, edge, ключи, протокол агента, платформы,
+  обновление, коды ошибок), поиск и рендер без `innerHTML`.
+- **Доступ** (ключи, scopes, гранты, секреты, заморозка), **Аудит** (фильтры, детали),
+  **Система** (healthz, версия, платформа, edge, Docker, диск, подсказки обновления).
+- **Темы** — светлая/тёмная по `prefers-color-scheme` и вручную, адаптивность до 360 px,
+  состояния loading/empty/error/offline, фокус-кольца и подтверждения для необратимых действий.
+- Все мутации требуют admin-сессии (cookie по схеме запроса или Bearer `IQD_ADMIN_TOKEN`),
+  проверяют `Origin` и `Content-Type: application/json`; ошибки — `{ok:false, code, error}`.
+
+Канон: `canon/14_DASHBOARD.md` (`IQD-DASH-001…012`), ADR-115…117. Анализ, дизайн, план и
+отчёт: `work/016-dashboard/`. Ключевые маршруты admin-API: `GET /api/overview`,
+`GET /api/products`, `GET /api/products/{id}`, `POST /api/products/{id}/{disable,enable,freeze}`,
+`PUT /api/products/{id}/maintenance-page`, `GET /api/operations`, `POST /api/operations/{id}/resolve`,
+`POST /api/images/resolve`, `POST /api/releases/{validate,register}`, `POST /api/deploy`,
+`POST /api/rollback`, `GET /api/docs`, `GET /api/docs/{slug}`, `GET /api/secrets|grants|edge|system|logs`,
+`POST /api/logout`.
+
 ## Ключи и ограничения доступа
 
 Ключи **создаются только владельцем** в дашборде (`POST /api/keys` через сессию) или CLI; агент

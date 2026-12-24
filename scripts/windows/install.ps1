@@ -54,7 +54,7 @@ function Get-ProductVersion {
         $m = Select-String -LiteralPath $cfg -Pattern 'DefaultVersion\s*=\s*"([^"]+)"' | Select-Object -First 1
         if ($m) { return $m.Matches[0].Groups[1].Value }
     }
-    return "0.4.0"
+    return "0.5.0"
 }
 
 function Get-IqdBinary {

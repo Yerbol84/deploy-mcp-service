@@ -84,7 +84,8 @@ func Run(ctx context.Context, dataDir, dockerSock string, log *slog.Logger) erro
 		L: l, Cfg: cfg, Verifier: &auth.Verifier{L: l, Pepper: pepper},
 		MCP:    &mcp.Server{Version: cfg.Version, Tools: tools.Build(deps)},
 		ExecOK: deps.ExecOK, Log: log,
-		Pepper: pepper, AdminToken: os.Getenv("IQD_ADMIN_TOKEN"),
+		Pepper: pepper, AdminToken: config.AdminToken(dataDir),
+		RT: eng, Sec: store, Docs: tools.Docs(),
 	}
 	ln, err := platform.ListenEndpoint(platform.ExecutorEndpoint(dataDir))
 	if err != nil {

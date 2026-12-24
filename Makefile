@@ -1,5 +1,5 @@
 SHELL := /bin/sh
-VERSION ?= 0.4.0
+VERSION ?= 0.5.0
 IMAGE ?= iqd:$(VERSION)
 GO ?= go
 

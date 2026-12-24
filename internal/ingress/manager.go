@@ -117,12 +117,16 @@ func edgeNetwork(product string) string { return "iqd_" + product + "_edge" }
 // runtimeFiles собирает файлы для копирования в контейнер iqd-edge. Конфигурация и
 // страницы доставляются через Docker Engine API (архив), а не bind-монтированием с хоста:
 // executor сам работает в контейнере, и путь /var/lib/iqd на хосте не существует.
-func (m *Manager) runtimeFiles(configName, content string, pages map[string][]byte) map[string][]byte {
+func (m *Manager) runtimeFiles(configName, content string, pages map[string][]byte, flags []string) map[string][]byte {
 	files := map[string][]byte{
 		"etc/caddy/" + configName: []byte(content),
 		"run/caddy/":              nil,
 		"srv/iqd/flags/":          nil,
 		"srv/iqd/pages/":          nil,
+	}
+	// Флаги выключения/техработ: flags/<product>.on → /srv/iqd/flags/<product>.on (ADR-115).
+	for _, p := range flags {
+		files["srv/iqd/flags/"+p+".on"] = []byte("1\n")
 	}
 	for p, raw := range pages {
 		files["srv/iqd/pages/"+p+"/maintenance.html"] = raw
@@ -146,12 +150,16 @@ func (m *Manager) Ensure(ctx context.Context) error {
 		return err
 	}
 	pages := map[string][]byte{}
+	flags := []string{}
 	for _, p := range uniqueProducts(sites) {
 		if err := m.EnsurePage(ctx, p, "", ""); err != nil {
 			return err
 		}
 		if raw, err := os.ReadFile(filepath.Join(m.PagesDir(), p, "maintenance.html")); err == nil {
 			pages[p] = raw
+		}
+		if m.HasFlag(p) {
+			flags = append(flags, p)
 		}
 	}
 	ct, inspectErr := m.D.Inspect(ctx, CaddyContainerName)
@@ -169,7 +177,7 @@ func (m *Manager) Ensure(ctx context.Context) error {
 		if err := m.validateContent(ctx, content); err != nil {
 			return err
 		}
-		if err := m.createAndStart(ctx, content, pages); err != nil {
+		if err := m.createAndStart(ctx, content, pages, flags); err != nil {
 			return err
 		}
 	} else {
@@ -178,7 +186,7 @@ func (m *Manager) Ensure(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := m.applyUpdate(ctx, content, pages); err != nil {
+		if err := m.applyUpdate(ctx, content, pages, flags); err != nil {
 			return err
 		}
 	}
@@ -200,10 +208,12 @@ func (m *Manager) Ensure(ctx context.Context) error {
 
 // applyUpdate обновляет конфиг и страницы уже существующего контейнера: новый файл
 // проверяется `caddy validate`, подменяется атомарно через mv и применяется reload (IQD-DEP-006).
-func (m *Manager) applyUpdate(ctx context.Context, content string, pages map[string][]byte) error {
+func (m *Manager) applyUpdate(ctx context.Context, content string, pages map[string][]byte, flags []string) error {
 	old, oldErr := os.ReadFile(m.CaddyfilePath())
+	// Снимаем прежние флаги: снятый флаг должен исчезнуть из контейнера, а не остаться навсегда.
+	_, _, _ = m.D.Exec(ctx, CaddyContainerName, []string{"sh", "-c", "rm -f " + FlagsDirInside + "/*.on"}, nil)
 	if err := m.D.CopyToContainer(ctx, CaddyContainerName, "/",
-		m.runtimeFiles("Caddyfile.new", content, pages)); err != nil {
+		m.runtimeFiles("Caddyfile.new", content, pages, flags)); err != nil {
 		return err
 	}
 	out, code, err := m.D.Exec(ctx, CaddyContainerName,
@@ -219,7 +229,7 @@ func (m *Manager) applyUpdate(ctx context.Context, content string, pages map[str
 	if err := m.reload(ctx); err != nil {
 		if oldErr == nil {
 			if cerr := m.D.CopyToContainer(ctx, CaddyContainerName, "/",
-				m.runtimeFiles("Caddyfile.restore", string(old), nil)); cerr == nil {
+				m.runtimeFiles("Caddyfile.restore", string(old), pages, flags)); cerr == nil {
 				_, _, _ = m.D.Exec(ctx, CaddyContainerName,
 					[]string{"mv", "/etc/caddy/Caddyfile.restore", "/etc/caddy/Caddyfile"}, nil)
 				_ = m.reload(ctx)
@@ -240,7 +250,7 @@ func (m *Manager) reload(ctx context.Context) error {
 	return nil
 }
 
-func (m *Manager) createAndStart(ctx context.Context, content string, pages map[string][]byte) error {
+func (m *Manager) createAndStart(ctx context.Context, content string, pages map[string][]byte, flags []string) error {
 	spec := docker.ContainerSpec{
 		Name:  CaddyContainerName,
 		Image: m.image(),
@@ -261,7 +271,7 @@ func (m *Manager) createAndStart(ctx context.Context, content string, pages map[
 	if err != nil {
 		return err
 	}
-	if err := m.D.CopyToContainer(ctx, id, "/", m.runtimeFiles("Caddyfile", content, pages)); err != nil {
+	if err := m.D.CopyToContainer(ctx, id, "/", m.runtimeFiles("Caddyfile", content, pages, flags)); err != nil {
 		_ = m.D.ForceRemove(ctx, CaddyContainerName)
 		return err
 	}
@@ -352,14 +362,17 @@ func (m *Manager) Status(ctx context.Context) (map[string]any, error) {
 }
 
 // EnsurePage кладёт страницу техработ продукта в pages/<product>/maintenance.html.
-// Источник — артефакт релиза (maintenance_page_path) через разовый контейнер; если
-// файла нет/не извлёкся — самодостаточный fallback (IQD-MNT-002/003/004).
+// Приоритет: владельческая страница (custom.html) → артефакт релиза (maintenance_page_path)
+// → уже лежащая страница → самодостаточный fallback (IQD-MNT-002/003/004, ADR-115).
 func (m *Manager) EnsurePage(ctx context.Context, product, imageRef, artifactPath string) error {
 	dir := filepath.Join(m.PagesDir(), product)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	dest := filepath.Join(dir, "maintenance.html")
+	if custom, ok := m.CustomPage(product); ok {
+		return os.WriteFile(dest, []byte(RenderOwnerDisabledPage(product, custom)), 0o644)
+	}
 	if artifactPath != "" && imageRef != "" {
 		if m.extractPage(ctx, product, imageRef, artifactPath, dest) {
 			return nil

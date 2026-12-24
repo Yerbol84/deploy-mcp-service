@@ -26,12 +26,13 @@ import (
 //	GET    /api/products           — продукты и состояние (через executor)
 func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/login", s.apiLogin)
+	mux.HandleFunc("POST /api/logout", s.wrapAdminMut(s.apiLogout))
 	mux.HandleFunc("GET /api/session", s.wrapAdmin(s.apiSession))
 	mux.HandleFunc("GET /api/scopes", s.wrapAdmin(s.apiScopes))
-	mux.HandleFunc("POST /api/scopes", s.wrapAdmin(s.apiCreateScope))
+	mux.HandleFunc("POST /api/scopes", s.wrapAdminMut(s.apiCreateScope))
 	mux.HandleFunc("GET /api/keys", s.wrapAdmin(s.apiKeys))
-	mux.HandleFunc("POST /api/keys", s.wrapAdmin(s.apiCreateKey))
-	mux.HandleFunc("POST /api/keys/{id}/revoke", s.wrapAdmin(s.apiRevokeKey))
+	mux.HandleFunc("POST /api/keys", s.wrapAdminMut(s.apiCreateKey))
+	mux.HandleFunc("POST /api/keys/{id}/revoke", s.wrapAdminMut(s.apiRevokeKey))
 	mux.HandleFunc("GET /api/audit", s.wrapAdmin(s.apiAudit))
 }
 
@@ -76,6 +77,14 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditAdmin(r, "login", "owner", "ok")
 	writeJSON(w, map[string]any{"ok": true, "admin": true})
+}
+
+// apiLogout — выход владельца: очищает cookie сессии (idempotent, без требования сессии).
+func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: adminSessionKey, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteStrictMode})
+	s.auditAdmin(r, "logout", "owner", "ok")
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 func (s *Server) isAdmin(r *http.Request) bool {

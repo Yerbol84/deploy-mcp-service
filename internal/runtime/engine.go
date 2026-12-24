@@ -35,6 +35,9 @@ type Engine struct {
 	// gatewayIP/gatewayOnce — кэш host-gateway для host-network продуктов (Work 013).
 	gatewayOnce sync.Once
 	gatewayIP   string
+	// statsMu/statsCache — кэш one-shot статистики контейнеров для дашборда (TTL 2 с, ADR-116).
+	statsMu    sync.Mutex
+	statsCache map[string]statsEntry
 }
 
 // New создаёт движок.

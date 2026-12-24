@@ -129,8 +129,11 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 
 // Image — сведения об образе.
 type Image struct {
-	ID          string   `json:"Id"`
-	RepoDigests []string `json:"RepoDigests"`
+	ID           string   `json:"Id"`
+	RepoDigests  []string `json:"RepoDigests"`
+	Size         int64    `json:"Size"`
+	Architecture string   `json:"Architecture"`
+	Os           string   `json:"Os"`
 }
 
 // InspectImage читает образ; ErrNotFound, если его нет.
@@ -213,10 +216,12 @@ type Container struct {
 	ID    string `json:"Id"`
 	Name  string
 	State struct {
-		Status   string `json:"Status"`
-		Running  bool   `json:"Running"`
-		ExitCode int    `json:"ExitCode"`
-		Health   *struct {
+		Status       string `json:"Status"`
+		Running      bool   `json:"Running"`
+		ExitCode     int    `json:"ExitCode"`
+		StartedAt    string `json:"StartedAt"`
+		RestartCount int    `json:"RestartCount"`
+		Health       *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
 	} `json:"State"`
@@ -229,6 +234,82 @@ type Container struct {
 			IPAddress string `json:"IPAddress"`
 		} `json:"Networks"`
 	} `json:"NetworkSettings"`
+}
+
+// Stats — одноразовый снимок статистики контейнера (для дашборда, ADR-116).
+type Stats struct {
+	CPUPercent  float64 `json:"cpu_percent"`
+	MemoryUsage int64   `json:"memory_bytes"`
+	MemoryLimit int64   `json:"memory_limit"`
+}
+
+// Stats читает one-shot статистику контейнера (GET /containers/{id}/stats?stream=false).
+// Ошибка возвращается вызывающему (в дашборде — «нет данных»), паники нет.
+func (c *Client) Stats(ctx context.Context, id string) (Stats, error) {
+	var raw struct {
+		MemoryStats struct {
+			Usage int64 `json:"usage"`
+			Limit int64 `json:"limit"`
+			Stats struct {
+				Cache int64 `json:"cache"`
+			} `json:"stats"`
+		} `json:"memory_stats"`
+		CPUStats struct {
+			CPUUsage struct {
+				TotalUsage  uint64   `json:"total_usage"`
+				PercpuUsage []uint64 `json:"percpu_usage"`
+			} `json:"cpu_usage"`
+			SystemCPUUsage uint64 `json:"system_cpu_usage"`
+			OnlineCPUs     uint32 `json:"online_cpus"`
+		} `json:"cpu_stats"`
+		PreCPUStats struct {
+			CPUUsage struct {
+				TotalUsage uint64 `json:"total_usage"`
+			} `json:"cpu_usage"`
+			SystemCPUUsage uint64 `json:"system_cpu_usage"`
+		} `json:"precpu_stats"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/stats?stream=false", nil, &raw); err != nil {
+		return Stats{}, err
+	}
+	st := Stats{MemoryUsage: raw.MemoryStats.Usage, MemoryLimit: raw.MemoryStats.Limit}
+	// Как `docker stats`: кэш страниц (cache) не считается занятой памятью.
+	if raw.MemoryStats.Stats.Cache > 0 && st.MemoryUsage > raw.MemoryStats.Stats.Cache {
+		st.MemoryUsage -= raw.MemoryStats.Stats.Cache
+	}
+	cpuDelta := float64(raw.CPUStats.CPUUsage.TotalUsage) - float64(raw.PreCPUStats.CPUUsage.TotalUsage)
+	sysDelta := float64(raw.CPUStats.SystemCPUUsage) - float64(raw.PreCPUStats.SystemCPUUsage)
+	online := raw.CPUStats.OnlineCPUs
+	if online == 0 {
+		online = uint32(len(raw.CPUStats.CPUUsage.PercpuUsage))
+	}
+	if online == 0 {
+		online = 1
+	}
+	if cpuDelta > 0 && sysDelta > 0 {
+		st.CPUPercent = (cpuDelta / sysDelta) * float64(online) * 100.0
+	}
+	return st, nil
+}
+
+// Info — сведения о Docker Engine для дашборда (версия и число контейнеров).
+type Info struct {
+	ServerVersion string `json:"server_version"`
+	Containers    int    `json:"containers"`
+	Running       int    `json:"containers_running"`
+}
+
+// Info читает GET /info (версия Engine, количество контейнеров).
+func (c *Client) Info(ctx context.Context) (Info, error) {
+	var raw struct {
+		ServerVersion     string `json:"ServerVersion"`
+		Containers        int    `json:"Containers"`
+		ContainersRunning int    `json:"ContainersRunning"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/info", nil, &raw); err != nil {
+		return Info{}, err
+	}
+	return Info{ServerVersion: raw.ServerVersion, Containers: raw.Containers, Running: raw.ContainersRunning}, nil
 }
 
 // CreateContainer создаёт контейнер и возвращает id.

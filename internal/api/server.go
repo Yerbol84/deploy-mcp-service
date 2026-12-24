@@ -25,6 +25,8 @@ import (
 	"github.com/aqplatform/iqdeploymcp/internal/ledger"
 	"github.com/aqplatform/iqdeploymcp/internal/mcp"
 	"github.com/aqplatform/iqdeploymcp/internal/platform"
+	"github.com/aqplatform/iqdeploymcp/internal/runtime"
+	"github.com/aqplatform/iqdeploymcp/internal/secrets"
 	"github.com/aqplatform/iqdeploymcp/internal/tools"
 	"github.com/aqplatform/iqdeploymcp/internal/web"
 )
@@ -50,6 +52,13 @@ type Server struct {
 	Pepper []byte
 	// AdminToken — серверный токен админки до появления входа через WebAuthn (ворк 007).
 	AdminToken string
+	// RT — исполнитель (Docker + ledger). Маршруты дашборда из dashboardRoutes
+	// регистрируются только при RT != nil: в serve их проксирует adminProxy (IQD-ARCH-002).
+	RT *runtime.Engine
+	// Sec — хранилище секретов (только исполнитель).
+	Sec *secrets.Store
+	// Docs — встроенные документы для экрана «Документация» (nil → tools.Docs()).
+	Docs map[string]string
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -72,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSONError(w, http.StatusMethodNotAllowed, "stateless: DELETE не поддерживается")
 	})
 	s.adminRoutes(mux)
+	s.dashboardRoutes(mux)
 	s.adminProxy(mux)
 	mux.HandleFunc("/", s.rootHandler)
 	return s.commonHeaders(s.logRequests(s.edgeHostCheck(mux)))
@@ -143,11 +153,19 @@ func (s *Server) withSecurity(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// sameOrigin проверяет Origin запроса. За прокси serve→executor исходный Host приходит
+// в X-Forwarded-Host (executor видит Host: executor), поэтому учитываем его. Допускаем
+// и точное совпадение с edge URL (если владелец открыл дашборд через туннель/домен).
 func (s *Server) sameOrigin(r *http.Request, origin string) bool {
-	if s.Cfg.Edge.URL != "" {
-		return origin == s.Cfg.Edge.URL
+	origin = strings.TrimSuffix(origin, "/")
+	if s.Cfg.Edge.URL != "" && origin == strings.TrimSuffix(s.Cfg.Edge.URL, "/") {
+		return true
 	}
-	return strings.HasPrefix(origin, "http://"+r.Host) || strings.HasPrefix(origin, "https://"+r.Host)
+	host := r.Host
+	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+		host = fh
+	}
+	return origin == "http://"+host || origin == "https://"+host
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
@@ -305,16 +323,23 @@ func (s *Server) adminProxy(mux *http.ServeMux) {
 			writeJSONError(w, http.StatusForbidden, "cross-origin запрос запрещён")
 			return
 		}
-		body := http.MaxBytesReader(w, r.Body, 1<<16)
+		body := http.MaxBytesReader(w, r.Body, 256<<10)
 		req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://executor"+r.URL.RequestURI(), body)
 		if err != nil {
 			writeJSONError(w, http.StatusBadGateway, "executor недоступен")
 			return
 		}
-		for _, h := range []string{"Authorization", "Cookie", "Content-Type"} {
+		for _, h := range []string{"Authorization", "Cookie", "Content-Type", "Origin"} {
 			if v := r.Header.Get(h); v != "" {
 				req.Header.Set(h, v)
 			}
+		}
+		// Исполнитель видит Host: executor; исходный Host передаём для проверки Origin.
+		req.Header.Set("X-Forwarded-Host", r.Host)
+		if requestIsHTTPS(r) {
+			req.Header.Set("X-Forwarded-Proto", "https")
+		} else {
+			req.Header.Set("X-Forwarded-Proto", "http")
 		}
 		resp, err := endpointClient(s.Upstream).Do(req)
 		if err != nil {
@@ -330,7 +355,7 @@ func (s *Server) adminProxy(mux *http.ServeMux) {
 			w.Header()[k] = vs
 		}
 		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, io.LimitReader(resp.Body, 1<<20))
+		_, _ = io.Copy(w, io.LimitReader(resp.Body, 4<<20))
 	})
 }
 

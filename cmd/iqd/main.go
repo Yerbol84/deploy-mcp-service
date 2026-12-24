@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/aqplatform/iqdeploymcp/internal/api"
@@ -117,7 +116,7 @@ func serve(ctx context.Context, dataDir, addr string, log *slog.Logger) error {
 		Log:        log,
 		Upstream:   executor.Endpoint(dataDir),
 		Pepper:     pepper,
-		AdminToken: adminToken(dataDir),
+		AdminToken: config.AdminToken(dataDir),
 	}
 	log.Info("serve", "addr", addr, "version", cfg.Version, "sqlite", sqliteVersion,
 		"edge", cfg.Edge.Mode, "executor", deps.ExecOK())
@@ -126,19 +125,6 @@ func serve(ctx context.Context, dataDir, addr string, log *slog.Logger) error {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: iqd <serve|executor|cli|install|version> [flags]")
-}
-
-// adminToken — вход владельца в дашборд: env IQD_ADMIN_TOKEN, иначе файл secrets/admin.token
-// (его создаёт `iqd install`: 0400 на Linux, protected DACL на Windows). Пустое значение → дашборд закрыт.
-func adminToken(dataDir string) string {
-	if v := os.Getenv("IQD_ADMIN_TOKEN"); v != "" {
-		return v
-	}
-	b, err := os.ReadFile(filepath.Join(dataDir, "secrets", "admin.token"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
 }
 
 func envOr(k, def string) string {

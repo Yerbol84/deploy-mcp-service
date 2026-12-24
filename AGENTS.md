@@ -40,7 +40,7 @@ cd /opt/iqdeploy
 ```
 
 `run_local.sh up` сделает:
-- сборку образа `iqd:0.4.0`;
+- сборку образа `iqd:0.5.0`;
 - `iqd install`: секреты (pepper, master.key, admin.token — режим 0400), scopes `admin` и
   `monitor-all`, bootstrap-ключ (показывается **один раз** — сохраните), мастер публикации;
 - запуск `iqd-executor` + `iqd-serve`.

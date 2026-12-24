@@ -16,7 +16,7 @@ import (
 
 const (
 	// DefaultVersion — версия протокола/продукта, видна в get_capabilities (AQ-MCP-014).
-	DefaultVersion = "0.4.0"
+	DefaultVersion = "0.5.0"
 	// MCPSpecPinned — закреплённая ревизия транспортной спецификации MCP (IQD-MCP-001).
 	MCPSpecPinned = "2025-11-25"
 	// MCPSpecOverview — обзор спецификации (2026-07-28), поддерживается как клиентская ревизия.
@@ -68,6 +68,20 @@ func Load(dataDir string) (Config, error) {
 		c.Edge.URL = "https://" + strings.TrimSpace(c.Edge.Host)
 	}
 	return c, nil
+}
+
+// AdminToken — токен входа владельца в дашборд: env IQD_ADMIN_TOKEN, иначе файл
+// <dataDir>/secrets/admin.token (его создаёт `iqd install`: 0400 на Linux, protected DACL
+// на Windows). Пустое значение → вход в дашборд закрыт (ADR-114).
+func AdminToken(dataDir string) string {
+	if v := os.Getenv("IQD_ADMIN_TOKEN"); v != "" {
+		return v
+	}
+	b, err := os.ReadFile(filepath.Join(dataDir, "secrets", "admin.token"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // ResolvePepper читает pepper из переменной IQD_PEPPER_FILE (путь) или IQD_PEPPER (hex).

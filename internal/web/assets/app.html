@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,62 +7,356 @@
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<main>
-<header>
-  <h1>IQDeployMCP <span class="tag" id="ver">v…</span></h1>
-  <div class="who" id="who"></div>
-</header>
+<a class="skip" href="#main">К содержимому</a>
 
-<section id="login" class="card hidden">
-  <h2>Вход владельца</h2>
-  <p class="muted">Введите токен администратора (переменная <code>IQD_ADMIN_TOKEN</code> на узле).
-     После входа браузер получит защищённую сессию на 12 часов.</p>
-  <form id="login-form">
-    <label>Токен <input type="password" id="login-token" autocomplete="current-password" required></label>
-    <button type="submit">Войти</button>
-    <span class="err" id="login-err"></span>
-  </form>
+<section id="login" class="login-wrap hidden">
+  <div class="login-card card">
+    <div class="brand brand-login"><span class="logo">IQ</span> IQDeployMCP</div>
+    <h1>Вход владельца</h1>
+    <p class="muted small">Введите токен администратора. Сессия — защищённая HttpOnly cookie на 12 часов.</p>
+    <form id="login-form">
+      <div class="field">
+        <label for="login-token">Токен владельца</label>
+        <input type="password" id="login-token" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn primary btn-block" id="login-btn">Войти</button>
+      <div class="err" id="login-err" role="alert"></div>
+    </form>
+    <div class="callout info small">
+      <b>Где взять токен:</b> Linux — <code>secrets/admin.token</code> в каталоге данных;
+      Windows — <code>%LOCALAPPDATA%\IQDeployMCP\secrets\admin.token</code>; либо переменная
+      <code>IQD_ADMIN_TOKEN</code>. Программные клиенты могут использовать
+      <code>Authorization: Bearer &lt;токен&gt;</code> на <code>/api/*</code>.
+    </div>
+  </div>
 </section>
 
-<section id="app" class="hidden">
-  <div class="card">
-    <h2>Подключение</h2>
-    <dl id="conn"></dl>
-  </div>
+<div class="layout hidden" id="layout">
+  <aside class="side">
+    <div class="brand"><span class="logo">IQ</span> IQDeployMCP</div>
+    <div class="nav-group">Мониторинг</div>
+    <nav class="nav" id="nav">
+      <a href="#/overview" data-view="overview"><span class="ic">◧</span> Обзор</a>
+      <a href="#/products" data-view="products"><span class="ic">▦</span> Продукты <span class="count" id="nav-prod-count">0</span></a>
+      <a href="#/deploy" data-view="deploy"><span class="ic">⇪</span> Деплой</a>
+      <a href="#/operations" data-view="operations"><span class="ic">≡</span> Операции <span class="count" id="nav-op-count">0</span></a>
+      <div class="nav-group">Знание и доступ</div>
+      <a href="#/docs" data-view="docs"><span class="ic">▤</span> Документация</a>
+      <a href="#/access" data-view="access"><span class="ic">⚿</span> Доступ</a>
+      <a href="#/audit" data-view="audit"><span class="ic">⌕</span> Аудит</a>
+      <a href="#/system" data-view="system"><span class="ic">⚙</span> Система</a>
+    </nav>
+  </aside>
 
-  <div class="card">
-    <h2>Ключи</h2>
-    <form id="key-form" class="row">
-      <label>Scope <select id="key-scope"></select></label>
-      <label>Срок <select id="key-ttl">
-        <option value="24h">24 часа</option>
-        <option value="720h" selected>30 дней</option>
-        <option value="2160h">90 дней</option>
-      </select></label>
-      <button type="submit">Создать ключ</button>
-    </form>
-    <div id="key-secret" class="secret hidden"></div>
-    <table id="keys"><thead><tr><th>key</th><th>scope</th><th>роль</th><th>до</th><th></th></tr></thead><tbody></tbody></table>
-  </div>
+  <div class="main">
+    <header class="top">
+      <span class="pill" id="node-pill"><span class="dot"></span> узел: …</span>
+      <span class="ver" id="ver">v…</span>
+      <span class="muted small" id="updated"></span>
+      <span class="spacer"></span>
+      <button class="btn sm ghost" id="theme-btn" type="button" title="Переключить тему">◐ Тема</button>
+      <button class="btn sm ghost" id="logout-btn" type="button">Выйти</button>
+    </header>
 
-  <div class="card">
-    <h2>Scopes</h2>
-    <form id="scope-form" class="row">
-      <label>Имя <input id="sc-name" placeholder="monitor-all" required></label>
-      <label>Роль <select id="sc-role"><option>monitor</option><option>operator</option></select></label>
-      <label>Продукты <input id="sc-products" placeholder="* или demo-api"></label>
-      <button type="submit">Создать scope</button>
-      <span class="err" id="scope-err" role="alert"></span>
-    </form>
-    <div id="sc-caps" class="caps"></div>
-    <table id="scopes"><thead><tr><th>имя</th><th>роль</th><th>продукты</th><th>caps</th></tr></thead><tbody></tbody></table>
-  </div>
+    <main class="content" id="main">
+      <div class="banner hidden" id="banner" role="status">
+        <span id="banner-text"></span>
+        <button class="btn sm ghost" id="banner-retry" type="button">Повторить</button>
+      </div>
 
-  <div class="card">
-    <h2>Аудит</h2>
-    <table id="audit"><thead><tr><th>#</th><th>кто</th><th>что</th><th>цель</th><th>итог</th><th>когда</th></tr></thead><tbody></tbody></table>
+      <!-- ОБЗОР -->
+      <section data-page="overview">
+        <div class="page-head">
+          <div><h1>Обзор</h1><div class="muted small">Состояние узла и продуктов — с одного экрана</div></div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="ov-refresh" type="button">⟳ Обновить</button>
+        </div>
+        <div class="kpis" id="ov-kpis"></div>
+        <div class="card">
+          <h2>Здоровье узла</h2>
+          <div class="health" id="ov-health"></div>
+        </div>
+        <div class="card hidden" id="ov-ops-card">
+          <h2>Активные операции</h2>
+          <div class="ops-list" id="ov-ops"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Продукты</h2>
+            <a class="btn sm ghost" href="#/products">Все продукты →</a>
+          </div>
+          <div class="tbl-wrap">
+            <table class="responsive">
+              <caption class="sr-only">Продукты узла</caption>
+              <thead><tr><th scope="col">Продукт</th><th scope="col">Состояние</th><th scope="col">Версия / слот</th><th scope="col">Домен</th><th scope="col">Контейнеры</th><th scope="col">CPU / память</th><th scope="col"></th></tr></thead>
+              <tbody id="ov-products"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Последние события</h2>
+          <div class="tbl-wrap">
+            <table class="responsive">
+              <caption class="sr-only">Последние записи аудита</caption>
+              <thead><tr><th scope="col">Когда</th><th scope="col">Кто</th><th scope="col">Что</th><th scope="col">Цель</th><th scope="col">Итог</th></tr></thead>
+              <tbody id="ov-audit"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ПРОДУКТЫ -->
+      <section data-page="products" class="hidden">
+        <div class="page-head">
+          <div><h1>Продукты</h1><div class="muted small">Список продуктов, состояние и быстрые действия</div></div>
+          <span class="spacer"></span>
+          <a class="btn primary sm" href="#/deploy">⇪ Задеплоить</a>
+        </div>
+        <div class="card">
+          <div class="toolbar">
+            <div class="tabs tabs-inline" id="prod-filters">
+              <button type="button" class="active" data-filter="all">Все</button>
+              <button type="button" data-filter="active">Работают</button>
+              <button type="button" data-filter="disabled">Выключены</button>
+              <button type="button" data-filter="frozen">Заморожены</button>
+              <button type="button" data-filter="problem">Проблемные</button>
+            </div>
+            <input type="search" id="prod-search" class="search" placeholder="Поиск по продукту или домену" aria-label="Поиск продуктов">
+          </div>
+          <div class="tbl-wrap">
+            <table class="responsive">
+              <caption class="sr-only">Список продуктов</caption>
+              <thead><tr><th scope="col">Продукт</th><th scope="col">Состояние</th><th scope="col">Версия / слот</th><th scope="col">Домен</th><th scope="col">Контейнеры</th><th scope="col">CPU / память</th><th scope="col"></th></tr></thead>
+              <tbody id="products-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- КАРТОЧКА ПРОДУКТА -->
+      <section data-page="product" class="hidden">
+        <div class="page-head">
+          <div>
+            <a class="small muted back-link" href="#/products">← Продукты</a>
+            <h1 id="pd-name">…</h1>
+            <div class="muted small" id="pd-sub"></div>
+          </div>
+          <span class="spacer"></span>
+          <div class="row-actions" id="pd-actions"></div>
+        </div>
+        <div class="kpis" id="pd-kpis"></div>
+        <div class="card">
+          <div class="tabs" id="pd-tabs" role="tablist">
+            <button type="button" role="tab" class="active" data-tab="info">Обзор</button>
+            <button type="button" role="tab" data-tab="logs">Логи</button>
+            <button type="button" role="tab" data-tab="releases">Релизы</button>
+            <button type="button" role="tab" data-tab="operations">Операции</button>
+            <button type="button" role="tab" data-tab="secrets">Секреты</button>
+            <button type="button" role="tab" data-tab="settings">Настройки</button>
+          </div>
+          <div id="pd-tab-body"></div>
+        </div>
+      </section>
+
+      <!-- ДЕПЛОЙ -->
+      <section data-page="deploy" class="hidden">
+        <div class="page-head">
+          <div><h1>Деплой</h1><div class="muted small">Образ из реестра → digest → манифест → проверка → регистрация → выкладка</div></div>
+        </div>
+        <div class="card">
+          <div class="tabs" id="deploy-tabs" role="tablist">
+            <button type="button" role="tab" class="active" data-src="image">Образ из реестра</button>
+            <button type="button" role="tab" data-src="git">Git-репозиторий</button>
+          </div>
+          <div id="deploy-image">
+            <div class="grid2">
+              <div>
+                <div class="field">
+                  <label for="img-ref">Образ (тег или digest)</label>
+                  <input id="img-ref" class="mono" value="redis:7-alpine" autocomplete="off">
+                  <div class="hint">Например: <code>redis:7-alpine</code> или <code>repo/image@sha256:…</code></div>
+                </div>
+                <div class="btn-row">
+                  <button class="btn" id="resolve-btn" type="button">Проверить образ</button>
+                  <span class="small muted" id="resolve-res"></span>
+                </div>
+                <div class="form-grid">
+                  <div class="field"><label for="dep-product">Продукт</label><input id="dep-product" value="redis-cache" autocomplete="off"></div>
+                  <div class="field"><label for="dep-version">Версия</label><input id="dep-version" value="7.2.1" autocomplete="off"></div>
+                  <div class="field"><label for="dep-profile">Профиль</label>
+                    <select id="dep-profile">
+                      <option value="stateless_web_api">stateless_web_api</option>
+                      <option value="stateless_with_external_db">stateless_with_external_db</option>
+                      <option value="stateful_with_bundled_db">stateful_with_bundled_db</option>
+                      <option value="static_frontend">static_frontend</option>
+                      <option value="worker_service">worker_service</option>
+                    </select>
+                  </div>
+                  <div class="field"><label for="dep-port">Порт приложения</label><input id="dep-port" value="6379" inputmode="numeric"></div>
+                  <div class="field"><label for="dep-health-type">Health</label>
+                    <select id="dep-health-type">
+                      <option value="http">http</option>
+                      <option value="tcp">tcp</option>
+                      <option value="heartbeat">heartbeat (healthcheck образа)</option>
+                    </select>
+                  </div>
+                  <div class="field"><label for="dep-health-path">Health path</label><input id="dep-health-path" value="/healthz" autocomplete="off"></div>
+                  <div class="field"><label for="dep-domains">Домены (через запятую)</label><input id="dep-domains" placeholder="cache.example.com" autocomplete="off"></div>
+                  <div class="field"><label for="dep-egress">Egress</label>
+                    <select id="dep-egress"><option value="none">none</option><option value="internet">internet</option></select>
+                  </div>
+                  <div class="field"><label for="dep-cpus">CPU (cpus)</label><input id="dep-cpus" value="0.5" inputmode="decimal"></div>
+                  <div class="field"><label for="dep-memory">Память (memory_limit)</label><input id="dep-memory" value="256M" autocomplete="off"></div>
+                  <div class="field"><label for="dep-pids">pids_limit</label><input id="dep-pids" value="128" inputmode="numeric"></div>
+                  <div class="field"><label for="dep-db">База данных</label>
+                    <select id="dep-db"><option value="none">нет</option><option value="bundled">bundled</option><option value="external">external</option></select>
+                  </div>
+                  <div class="field"><label for="dep-db-engine">Движок БД</label>
+                    <select id="dep-db-engine"><option value="postgres">postgres</option><option value="sqlite">sqlite</option></select>
+                  </div>
+                  <div class="field"><label for="dep-db-url-env">БД: url_env</label><input id="dep-db-url-env" value="DATABASE_URL" autocomplete="off"></div>
+                </div>
+                <div class="field">
+                  <label for="dep-env">Переменные окружения (по одной в строке: KEY=VALUE или KEY=secret:&lt;product&gt;/&lt;name&gt;)</label>
+                  <textarea id="dep-env" rows="3" placeholder="APP_MODE=production&#10;API_KEY=secret:redis-cache/api_key"></textarea>
+                </div>
+                <div class="field hidden" id="dep-db-migrate-wrap">
+                  <label for="dep-db-migrate">Миграции (команда через пробел, необязательно)</label>
+                  <input id="dep-db-migrate" placeholder="migrate up" autocomplete="off">
+                </div>
+                <div class="callout info small mb">
+                  Манифест проходит те же <code>validate → register → deploy</code>, что и у MCP-агента.
+                  Digest фиксируется до регистрации релиза; домены требуют гранта (раздел «Доступ → Гранты»).
+                </div>
+                <div class="btn-row">
+                  <button class="btn" id="validate-btn" type="button">Проверить манифест</button>
+                  <button class="btn primary" id="deploy-btn" type="button">Зарегистрировать и выложить</button>
+                </div>
+                <div id="manifest-errors" class="mt"></div>
+                <div id="deploy-result" class="mt"></div>
+              </div>
+              <div>
+                <h3>Манифест (предпросмотр)</h3>
+                <pre id="manifest-preview" class="manifest-preview"></pre>
+              </div>
+            </div>
+          </div>
+          <div id="deploy-git" class="hidden">
+            <div class="callout warn mb">
+              <b>Этап 2 (work 017, недоступно).</b> Деплой из git-репозитория появится после реализации
+              изолированного сборщика: клон pinned commit → изолированная сборка образа → фиксация digest →
+              обычный деплой. Никакой имитации: пока используйте образ из реестра или MCP.
+            </div>
+            <div class="field"><label for="git-repo">Git-репозиторий</label><input id="git-repo" disabled placeholder="https://github.com/org/app.git"></div>
+            <div class="form-grid">
+              <div class="field"><label for="git-ref">Ветка / commit</label><input id="git-ref" disabled placeholder="main"></div>
+              <div class="field"><label for="git-dockerfile">Dockerfile</label><input id="git-dockerfile" disabled placeholder="Dockerfile"></div>
+            </div>
+            <button class="btn" type="button" disabled>Собрать и выложить</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ОПЕРАЦИИ -->
+      <section data-page="operations" class="hidden">
+        <div class="page-head">
+          <div><h1>Операции</h1><div class="muted small">Деплой, откат, миграции — статус и журнал шагов</div></div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="ops-refresh" type="button">⟳ Обновить</button>
+        </div>
+        <div class="card" id="ops-list-card">
+          <div class="tabs tabs-inline" id="op-filters">
+            <button type="button" class="active" data-of="all">Все</button>
+            <button type="button" data-of="active">Активные</button>
+            <button type="button" data-of="ok">Успешные</button>
+            <button type="button" data-of="fail">Ошибки / NEEDS_HUMAN</button>
+          </div>
+          <div class="tbl-wrap">
+            <table class="responsive">
+              <caption class="sr-only">Операции</caption>
+              <thead><tr><th scope="col">Операция</th><th scope="col">Продукт</th><th scope="col">Вид</th><th scope="col">Статус</th><th scope="col">Шаг</th><th scope="col">Начата</th><th scope="col"></th></tr></thead>
+              <tbody id="ops-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card hidden" id="op-detail-card">
+          <div class="card-head">
+            <h2>Операция <span class="mono small muted" id="op-detail-id"></span></h2>
+            <a class="btn sm ghost" href="#/operations">← К списку</a>
+          </div>
+          <div id="op-detail-body"></div>
+          <h3 class="mt">Журнал шагов</h3>
+          <div id="op-journal"></div>
+        </div>
+      </section>
+
+      <!-- ДОКУМЕНТАЦИЯ -->
+      <section data-page="docs" class="hidden">
+        <div class="page-head"><div><h1>Документация</h1><div class="muted small">Встроенные документы — без выхода из дашборда</div></div></div>
+        <div class="card docs">
+          <div class="docs-side">
+            <input type="search" id="docs-search" class="search" placeholder="Поиск по документам" aria-label="Поиск документов">
+            <div class="docs-nav" id="docs-nav"></div>
+          </div>
+          <div class="doc-body" id="doc-body"></div>
+        </div>
+      </section>
+
+      <!-- ДОСТУП -->
+      <section data-page="access" class="hidden">
+        <div class="page-head"><div><h1>Доступ</h1><div class="muted small">Ключи, scopes, гранты, секреты (только запись), заморозка</div></div></div>
+        <div class="card">
+          <div class="tabs" id="access-tabs" role="tablist">
+            <button type="button" role="tab" class="active" data-at="keys">Ключи</button>
+            <button type="button" role="tab" data-at="scopes">Scopes</button>
+            <button type="button" role="tab" data-at="grants">Гранты</button>
+            <button type="button" role="tab" data-at="secrets">Секреты</button>
+            <button type="button" role="tab" data-at="freeze">Заморозка</button>
+          </div>
+          <div id="access-body"></div>
+        </div>
+      </section>
+
+      <!-- АУДИТ -->
+      <section data-page="audit" class="hidden">
+        <div class="page-head">
+          <div><h1>Аудит</h1><div class="muted small">Append-only журнал действий владельца и агентов</div></div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="audit-refresh" type="button">⟳ Обновить</button>
+        </div>
+        <div class="card">
+          <div class="form-grid">
+            <div class="field"><label for="audit-tool">Инструмент</label><select id="audit-tool"><option value="">все</option></select></div>
+            <div class="field"><label for="audit-result">Результат</label>
+              <select id="audit-result"><option value="">все</option><option value="ok">ok</option><option value="error">ошибка</option></select>
+            </div>
+            <div class="field"><label for="audit-actor">Актор</label><input id="audit-actor" placeholder="dashboard, agent_key…" autocomplete="off"></div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="responsive">
+              <caption class="sr-only">Журнал аудита</caption>
+              <thead><tr><th scope="col">#</th><th scope="col">Когда</th><th scope="col">Кто</th><th scope="col">Что</th><th scope="col">Цель</th><th scope="col">Итог</th></tr></thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- СИСТЕМА -->
+      <section data-page="system" class="hidden">
+        <div class="page-head">
+          <div><h1>Система</h1><div class="muted small">Платформа, хранилище, edge, Docker</div></div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="system-refresh" type="button">⟳ Обновить</button>
+        </div>
+        <div id="system-body"></div>
+      </section>
+    </main>
   </div>
-</section>
+</div>
+
+<div id="toasts" class="toast" aria-live="polite"></div>
+<div id="modal-root"></div>
 <script src="/assets/app.js"></script>
 </body>
 </html>
