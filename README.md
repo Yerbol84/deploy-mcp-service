@@ -41,6 +41,9 @@ Bootstrap-ключ печатается один раз — сохраните �
 
 Поддерживается Windows 10 22H2 (build 19045+) и Windows 11 с Docker Desktop (WSL2-бэкенд);
 права администратора в рантайме не нужны, TCP-эндпоинт Docker не используется (`IQD-WIN-001…003`).
+Windows 10 build 19041–19044 работает с явным предупреждением и статусом
+`platform.support=unsupported` в `get_capabilities` и `/healthz` (`IQD-WIN-016`, ADR-112);
+Windows Server и сборки ниже 19041 отклоняются preflight-проверкой.
 
 ```powershell
 # 1) одна команда: preflight, получение/сборка iqd.exe, install, Scheduled Tasks, healthz
@@ -76,6 +79,36 @@ Invoke-RestMethod http://127.0.0.1:18880/healthz
   «Start Docker Desktop when you sign in»; `up` проверяет настройку и предупреждает.
 - Сборка без установки: `make build-windows` → `bin\iqd.exe`; локальный CI:
   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\ci.ps1`.
+- `iqd cli edge quick` (и выбор `[2]` в мастере) проверяет публичную доступность адреса
+  (DNS + `GET /healthz` → 200, до 45 с, `IQD_EDGE_CHECK_SECONDS`): CLI при неуспехе
+  печатает причину и выходит с ненулевым кодом, мастер установки — предупреждает, а
+  `edge status` показывает `reachable` и `checked_at` (`IQD-WIN-018`, ADR-113).
+- Stateful-продукты с bundled PostgreSQL на Windows работают, но до отдельной приёмки
+  помечаются как **experimental** (ворк 015, R5): blue/green с томом БД не откатывает
+  данные, том `iqd_<product>_<env>_db` сохраняется между релизами.
+- Диагностические `WARNING` Docker в stderr — не ошибка: скрипты принимают решение
+  только по коду возврата (`IQD-WIN-015`).
+
+### Обновление (Windows)
+
+Версия продукта и пути всегда берутся из `iqd.exe` и аргументов запуска, а не из
+сохранённого `config.json` (`IQD-WIN-017`); данные, ключи, релизы и продукты сохраняются.
+
+```powershell
+# 1) бэкап каталога данных (ledger.sqlite + secrets + releases)
+Copy-Item -Recurse "$env:LOCALAPPDATA\IQDeployMCP" "$env:LOCALAPPDATA\IQDeployMCP.backup"
+# 2) остановить задачи (данные остаются на диске)
+.\run_local.ps1 down
+# 3) получить новый код и пересобрать бинарник (или скачать release и передать -Binary)
+git pull
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1 -Rebuild
+# 4) проверить версию и здоровье
+Invoke-RestMethod http://127.0.0.1:18880/healthz
+```
+
+`install.ps1` сам пересобирает `bin\iqd.exe`, если он старше `internal\config\config.go`;
+`-Rebuild` форсирует сборку. Без Go используется существующий `bin\iqd.exe` (с
+предупреждением) или скачивается release-бинарник текущей версии.
 
 ### Windows: диагностика
 
@@ -86,6 +119,10 @@ Invoke-RestMethod http://127.0.0.1:18880/healthz
 | `executor` не поднялся после перезагрузки | Docker Desktop не стартует при входе — включите «Start Docker Desktop when you sign in» |
 | `UNSUPPORTED_ON_PLATFORM` в `validate_release` | манифест использует `network.host` — на Windows 0.3.0 он не поддержан, нужен bridge-релиз |
 | `iqd.exe not found` | `make build-windows` или `scripts\windows\install.ps1`; либо `-Binary <path>` |
+| `WARNING: unsupported Windows build 19041` | Windows 10 19041–19044: работа разрешена, статус `platform.support=unsupported`; обновите Windows до 22H2 для полной поддержки (`IQD-WIN-016`) |
+| `ПРОВЕРКА СНАРУЖИ НЕ ПРОЙДЕНА` у quick tunnel | адрес `*.trycloudflare.com` ещё не резолвится или исходящий трафик cloudflared блокируется сетью/прокси; повторите `.\run_local.ps1 exec cli edge status` или используйте `edge cloudflare` (`IQD-WIN-018`) |
+| `docker info` пишет `WARNING` в stderr | это не ошибка: готовность Docker определяется по коду возврата (`IQD-WIN-015`) |
+| после обновления `healthz` показывает старую версию | пересоберите бинарник: `scripts\windows\install.ps1 -Rebuild` (`IQD-WIN-017`) |
 
 Полное удаление: `.\run_local.ps1 uninstall` (с подтверждением) или `-Force`.
 
@@ -108,6 +145,15 @@ docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge off
 Туннели не вставляют страницы Cloudflare: `/mcp` всегда JSON (`401` без ключа, без `Location`,
 `Cache-Control: no-store`), дашборд — отдельный HTML только на `GET /`. Неизвестный `Host` при
 настроенном edge → `421`.
+
+`edge quick` после получения URL проверяет его снаружи (DNS + `GET /healthz` → 200, до 45 с,
+`IQD_EDGE_CHECK_SECONDS`): при неуспехе CLI печатает причину и выходит с кодом 1, а `edge status`
+показывает `reachable` и `checked_at` (`IQD-WIN-018`, ADR-113). Мастер `iqd install` в этом
+случае продолжает работу с предупреждением.
+
+Вход в дашборд по локальному `http://127.0.0.1:18880` выдаёт cookie без атрибута `Secure`;
+за HTTPS-прокси туннеля (`X-Forwarded-Proto: https`) и по TLS — с `Secure` (ADR-114).
+Для автоматизации `/api/*` по-прежнему принимает `Authorization: Bearer <IQD_ADMIN_TOKEN>`.
 
 ## Ключи и ограничения доступа
 

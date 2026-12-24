@@ -89,6 +89,9 @@ func capabilities(ctx context.Context, d Deps) *mcp.ToolResult {
 			"arch":               runtime.GOARCH,
 			"host_network":       platform.SupportsHostNetwork(),
 			"executor_transport": platform.ExecutorTransport(),
+			// IQD-WIN-016 / ADR-112: уровень поддержки хоста и build Windows (0 вне Windows).
+			"support":       string(platform.HostSupportTier()),
+			"windows_build": platform.WindowsBuild(),
 		},
 		"scope": map[string]any{
 			"name": c.Key.Name, "role": c.Key.Role, "products": c.Key.Products,

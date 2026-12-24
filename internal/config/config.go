@@ -16,7 +16,7 @@ import (
 
 const (
 	// DefaultVersion — версия протокола/продукта, видна в get_capabilities (AQ-MCP-014).
-	DefaultVersion = "0.3.0"
+	DefaultVersion = "0.4.0"
 	// MCPSpecPinned — закреплённая ревизия транспортной спецификации MCP (IQD-MCP-001).
 	MCPSpecPinned = "2025-11-25"
 	// MCPSpecOverview — обзор спецификации (2026-07-28), поддерживается как клиентская ревизия.
@@ -51,9 +51,16 @@ func Load(dataDir string) (Config, error) {
 	}
 	raw, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
 	if err == nil {
-		if err := json.Unmarshal(raw, &c); err != nil {
+		// Из файла читается только Edge (IQD-WIN-017): version/data_dir/socket_dir/address
+		// всегда берутся из бинарника и аргументов запуска, иначе config.json, записанный
+		// прошлой версией, «замораживает» версию продукта и пути.
+		var file struct {
+			Edge Edge `json:"edge"`
+		}
+		if err := json.Unmarshal(raw, &file); err != nil {
 			return c, fmt.Errorf("config: %w", err)
 		}
+		c.Edge = file.Edge
 	} else if !os.IsNotExist(err) {
 		return c, err
 	}

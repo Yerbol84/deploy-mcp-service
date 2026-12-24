@@ -82,7 +82,7 @@ Compose v2.7.0, пользователь в `docker-users`, без elevation).
 `reachable`/`checked_at`.
 **Тесты.** `httptest` + подменённый резолвер: 200 → ok; NXDOMAIN → ошибка с «DNS»;
 502/таймаут → ошибка; ретраи. Тест CLI-вывода.
-**Канон/ADR.** `ADR-113` (Proposed); правило в каноне edge/ops (Proposed).
+**Канон/ADR.** `ADR-113` (Proposed); `IQD-WIN-018` в `canon/13_WINDOWS_PLATFORM.md` (Proposed).
 
 ## R4. Cookie админ-сессии и loopback-клиенты
 

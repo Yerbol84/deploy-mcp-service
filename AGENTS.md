@@ -25,9 +25,11 @@
 - Доступ к `/var/run/docker.sock` (root или группа docker).
 - Опционально: домен + Cloudflare-аккаунт (для стабильного адреса).
 
-**Windows-хост (нативный путь, `IQD-WIN-001…014`):** Windows 10 22H2 (19045+) или Windows 11,
+**Windows-хост (нативный путь, `IQD-WIN-001…018`):** Windows 10 22H2 (19045+) или Windows 11,
 Docker Desktop с WSL2-бэкендом, доступ к `\\.\pipe\docker_engine` (группа `docker-users`;
-администратор в рантайме не нужен). Требования к ОС проверяет preflight `install.ps1`.
+администратор в рантайме не нужен). Windows 10 19041–19044 разрешён с предупреждением и
+статусом `platform.support=unsupported`; Windows Server и сборки ниже 19041 отклоняются
+(`IQD-WIN-016`). Требования к ОС проверяет preflight `install.ps1`.
 
 ### Шаги (выполняйте по порядку, останавливайтесь при ошибке)
 
@@ -38,7 +40,7 @@ cd /opt/iqdeploy
 ```
 
 `run_local.sh up` сделает:
-- сборку образа `iqd:0.3.0`;
+- сборку образа `iqd:0.4.0`;
 - `iqd install`: секреты (pepper, master.key, admin.token — режим 0400), scopes `admin` и
   `monitor-all`, bootstrap-ключ (показывается **один раз** — сохраните), мастер публикации;
 - запуск `iqd-executor` + `iqd-serve`.
@@ -51,11 +53,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1
 ```
 
 `install.ps1` проверит ОС/Docker/WSL2, найдёт или соберёт `bin\iqd.exe` (существующая сборка →
-`go build` → GitHub Release), затем вызовет `.\run_local.ps1 up`: `iqd.exe install` (ответ `[3]`
-мастеру публикации — локально; edge включается позже), регистрация Scheduled Tasks
-`IQD Executor`/`IQD Serve` (At log on, RunLevel Limited), ожидание `/healthz` → `status: ok`.
-Единственное повышение прав — добавление в `docker-users`, если Docker Desktop не сделал этого
-сам (после — перелогин). Данные: `%LOCALAPPDATA%\IQDeployMCP` (`-DataDir` / `IQD_DATA_DIR`).
+`go build` → GitHub Release; `-Rebuild` форсирует сборку, устаревший бинарник старше
+`internal\config\config.go` пересобирается сам), затем вызовет `.\run_local.ps1 up`:
+`iqd.exe install` (ответ `[3]` мастеру публикации — локально; edge включается позже),
+регистрация Scheduled Tasks `IQD Executor`/`IQD Serve` (At log on, RunLevel Limited), ожидание
+`/healthz` → `status: ok`. Единственное повышение прав — добавление в `docker-users`, если
+Docker Desktop не сделал этого сам (после — перелогин). Данные: `%LOCALAPPDATA%\IQDeployMCP`
+(`-DataDir` / `IQD_DATA_DIR`).
+
+Обновление на Windows (`IQD-WIN-017`): бэкап каталога данных → `.\run_local.ps1 down` →
+`git pull` + `scripts\windows\install.ps1 -Rebuild` (или новый `-Binary`) → проверка
+`/healthz`. Версия и пути читаются из бинарника и аргументов, а не из `config.json`; данные,
+ключи, релизы и продукты сохраняются. `healthz` показывает `version` и `platform_support`.
+Предупреждения Docker в stderr (`docker info`) — не ошибка: готовность определяется по коду
+возврата (`IQD-WIN-015`). Stateful-продукты с bundled PostgreSQL на Windows — **experimental**
+до отдельной приёмки (ворк 015, R5).
 
 ```powershell
 .\run_local.ps1 status                 # задачи + healthz
@@ -80,14 +92,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1
   (скрытый ввод; нужен `Zone:DNS:Edit, Zone:Read, Account:Tunnel:Edit`). Создаст named tunnel,
   proxied CNAME, ssl=strict и контейнер `iqd-cloudflared` (cloudflared).
 - **[2]** поднимет `cloudflared` quick tunnel → `https://<random>.trycloudflare.com`
-  (адрес меняется при рестарте — best-effort).
+  (адрес меняется при рестарте — best-effort). После получения URL проверяется публичная
+  доступность (DNS + `GET /healthz` → 200, до 45 с, `IQD_EDGE_CHECK_SECONDS`); при неуспехе
+  мастер печатает предупреждение и продолжает, а `iqd cli edge quick` возвращает код 1
+  (`IQD-WIN-018`, ADR-113).
 - **[3]** оставит локально; наружу можно выйти позже `iqd cli edge quick|cloudflare`.
 
 Если stdin не tty (скрипт/CI) — передайте ответ заранее: `printf '2\n' | ./run_local.sh up`.
 
 ### Проверка после установки
 ```sh
-curl -fsS http://127.0.0.1:18880/healthz   # {"status":"ok","version":"...","edge_mode":"...","ledger":true}
+curl -fsS http://127.0.0.1:18880/healthz   # {"status":"ok","version":"...","edge_mode":"...","ledger":true,"platform_support":"supported"}
 docker ps --format '{{.Names}}\t{{.Status}}' | grep iqd
 ```
 
@@ -203,7 +218,7 @@ curl ... -H 'Mcp-Name: get_capabilities' -d '{"jsonrpc":"2.0","id":1,"method":"t
 | `ROLLBACK_INCOMPATIBLE` | откат невозможен (несовместимая схема) — нужен новый релиз |
 | `IDEMPOTENCY_CONFLICT` | содержимое изменилось при том же ключе — новый ключ |
 | `SECRET_MISSING` | секрет не задан или отозван |
-| `UNSUPPORTED_ON_PLATFORM` | на Windows 0.3.0 манифест использует `network.host` (`IQD-WIN-011`) — нужен bridge-релиз |
+| `UNSUPPORTED_ON_PLATFORM` | на Windows (0.3.0+) манифест использует `network.host` (`IQD-WIN-011`) — нужен bridge-релиз |
 | `NOT_FOUND` | объект не принадлежит scope (не раскрывать) |
 
 ## 8. Внешний доступ / edge
@@ -220,12 +235,21 @@ docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge off
 ```
 
 При настроенном edge запрос с чужим `Host` → `421`. `/mcp` всегда JSON, без redirect.
+`edge quick` проверяет публичную доступность адреса и при неуспехе выходит с кодом 1;
+`edge status` показывает `reachable` и `checked_at` (`IQD-WIN-018`).
 
 ## 9. Дашборд
 
 `http://<адрес>/` — HTML-приложение (встроено, без внешних ресурсов). Вход: `POST /api/login`
 с токеном из `secrets/admin.token`. Разделы: Подключение (адреса), Ключи (создание/отзыв),
 Scopes (capability-чекбоксы), Аудит.
+
+Cookie сессии `iqd_admin` (`HttpOnly`, `SameSite=Strict`, 12 ч) получает атрибут `Secure` по
+фактической схеме запроса: по локальному `http://127.0.0.1:18880` — без `Secure`, за
+HTTPS-прокси туннеля (`X-Forwarded-Proto: https`) и по TLS — с `Secure` (ADR-114).
+
+Для автоматизации `/api/*` принимает `Authorization: Bearer <IQD_ADMIN_TOKEN>` (тот же
+токен, что и для входа в дашборд; без значения по умолчанию админка закрыта).
 
 ## 10. Безопасность (не нарушайте)
 
@@ -241,6 +265,8 @@ Scopes (capability-чекбоксы), Аудит.
 - Windows: `.\run_local.ps1 logs` и `.\run_local.ps1 status` (задачи + healthz); `docker info`
   должен отвечать от текущего пользователя (иначе — группа `docker-users` и перелогин);
   после перезагрузки Docker Desktop должен стартовать при входе в систему (`IQD-WIN-007`).
+  После обновления проверьте версию в `/healthz`; старая версия → `install.ps1 -Rebuild`
+  (`IQD-WIN-017`).
 - `iqd doctor` (если доступен) — проверки DNS/`/mcp`/Host.
 - Зависшая операция: `iqd cli op-resolve <operation_id> --note "..."`.
 - Заморозка продукта: `iqd cli product-freeze <product_id> --on=false`.

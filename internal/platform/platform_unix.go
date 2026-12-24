@@ -113,3 +113,9 @@ func SecretProtection() string { return "0400" }
 
 // SQLiteDSN — DSN ledger для текущей платформы (на Linux — прежняя строка).
 func SQLiteDSN(path string) string { return sqliteDSN(path, false) }
+
+// HostSupportTier — Linux/macOS-хост полностью поддержан (IQD-WIN-016).
+func HostSupportTier() SupportTier { return SupportSupported }
+
+// WindowsBuild — номер сборки Windows-хоста; вне Windows — 0.
+func WindowsBuild() int { return 0 }

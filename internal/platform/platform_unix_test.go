@@ -132,6 +132,13 @@ func TestUnixPlatformDefaults(t *testing.T) {
 	if got := DockerEndpoint(); got != "/tmp/d.sock" {
 		t.Fatalf("IQD_DOCKER_SOCK не учтён: %q", got)
 	}
+	// IQD-WIN-016: на Linux/macOS поддержка полная, Windows-build отсутствует.
+	if got := HostSupportTier(); got != SupportSupported {
+		t.Fatalf("SupportTier=%q", got)
+	}
+	if got := WindowsBuild(); got != 0 {
+		t.Fatalf("WindowsBuild=%d, ждали 0", got)
+	}
 }
 
 // IQD-RES: DiskUsage читает статистику каталога.

@@ -1,6 +1,10 @@
 # Work 015 — DESIGN: исправления R1–R6
 
-Дата: 24.12.2026. Связано: ADR-112…114, `canon/13_WINDOWS_PLATFORM.md` (IQD-WIN-015…017).
+Дата: 24.12.2026. Связано: ADR-112…114, `canon/13_WINDOWS_PLATFORM.md` (IQD-WIN-015…018).
+
+**Принятые решения по открытым вопросам (§7 ANALYSIS):** R2 — вариант B (двухуровневая
+поддержка, `unsupported` разрешён с предупреждением); R3 — CLI `edge quick` возвращает
+ненулевой код при недоступном адресе, мастер `iqd install` — предупреждение и продолжение.
 
 ## 1. PowerShell-слой: `scripts/windows/lib.ps1`
 
@@ -57,8 +61,9 @@ func WindowsSupportTier(build int, caption string) SupportTier
 `internal/platform/platform_windows.go`: чтение
 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` (`CurrentBuildNumber`,
 `InstallationType`, `ProductName`) через `golang.org/x/sys/windows/registry`;
-`SupportTier()` → `WindowsSupportTier(...)`, `WindowsBuild() int`.
-`platform_unix.go`: `SupportTier() = SupportSupported`, `WindowsBuild() = 0`.
+`HostSupportTier()` → `WindowsSupportTier(...)`, `WindowsBuild() int` (тип `SupportTier` и
+функция-аксессор разведены по именам: тип `SupportTier`, функция `HostSupportTier()`).
+`platform_unix.go`: `HostSupportTier() = SupportSupported`, `WindowsBuild() = 0`.
 
 `get_capabilities.platform`: `{os, arch, host_network, executor_transport, support,
 windows_build}` (аддитивно). `/healthz`: `platform_support` (аддитивно, `omitempty` на
@@ -95,7 +100,8 @@ func VerifyPublicURL(ctx context.Context, url string, c PublicCheck) (bool, stri
 45 с, env `IQD_EDGE_CHECK_SECONDS`), интервал 1,5 с.
 
 `Runner.QuickTunnel` возвращает `QuickResult` (URL + проверка). `SetupQuick` сохраняет
-состояние `quick-tunnel`, `edge_state` дополняется `edge_reachable`/`edge_checked_at`.
+состояние `quick-tunnel`, `edge_state` дополняется `edge_reachable`/`edge_checked_at`;
+`Runner` принимает инъекцию `CheckResolver`/`CheckClient`/`CheckTimeout`/`CheckInterval`.
 CLI `edge quick`: при `!Reachable` — печать URL, причины, подсказки
 `iqd cli edge cloudflare`, возврат ошибки (exit 1); мастер `install` — warning, продолжение.
 `edge status` — поля `reachable`, `checked_at`.

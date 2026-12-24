@@ -41,6 +41,9 @@
   `docker info` от текущего пользователя, доступ к `\\.\pipe\docker_engine` (группа
   docker-users). Права администратора в рантайме не нужны; TCP-эндпоинт Docker не настраивай.
   Если `docker info` не работает, а Docker Desktop установлен — его запустит `run_local.ps1 up`.
+  Windows 10 19041–19044 разрешён с предупреждением (platform.support=unsupported);
+  Windows Server и сборки ниже 19041 не поддерживаются (IQD-WIN-016).
+  Предупреждения Docker в stderr — не ошибка: смотри код возврата (IQD-WIN-015).
   Каталог: C:\iqdeploy.
 
 ШАГ 2. УСТАНОВКА
@@ -63,7 +66,17 @@ WINDOWS (PowerShell, одна команда):
   Если скрипт попросит добавить аккаунт в docker-users — это единственное повышение прав:
   разреши UAC, затем перелогинься и повтори запуск.
   Проверь: Invoke-RestMethod http://127.0.0.1:18880/healthz  и  .\run_local.ps1 status
-  (ожидается status: ok; edge включается позже: .\run_local.ps1 exec cli edge quick|cloudflare).
+  (ожидается status: ok, platform_support: supported|unsupported; edge включается позже:
+  .\run_local.ps1 exec cli edge quick|cloudflare). Quick tunnel после поднятия проверяет
+  публичную доступность; если проверка не прошла — предупреждение и ненулевой код CLI
+  (IQD-WIN-018): повтори проверку .\run_local.ps1 exec cli edge status или используй cloudflare.
+
+ОБНОВЛЕНИЕ WINDOWS (IQD-WIN-017):
+  Бэкап каталога данных -> .\run_local.ps1 down -> git pull ->
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1 -Rebuild ->
+  проверь version в /healthz. Данные, ключи, релизы и продукты сохраняются; version и пути
+  берутся из бинарника, а не из config.json. Stateful с bundled PostgreSQL на Windows —
+  experimental (ворк 015, R5): не используй для критичных данных до отдельной приёмки.
 
 ШАГ 3. ВЫДАЙ МНЕ ЧТО СДЕЛАТЬ В ДАШБОРДЕ
 - Открой дашборд (локально http://127.0.0.1:18880/ или внешний адрес из вывода edge).
@@ -89,7 +102,7 @@ WINDOWS (PowerShell, одна команда):
 ВАЖНО ПРО ПЛАТФОРМУ: оболочка (SSH/PowerShell) нужна только для установки и первичной
 выдачи ключа. Дальше весь деплой — только MCP-вызовами: create_product → set_secret →
 validate_release → register_release → deploy_release → get_operation до SUCCEEDED; откат —
-rollback_release. На Windows 0.3.0 манифесты с network.host не принимаются
+rollback_release. На Windows (0.3.0+) манифесты с network.host не принимаются
 (UNSUPPORTED_ON_PLATFORM) — используй bridge-сети.
 
 ШАГ 5. ИСПОЛЬЗОВАНИЕ: ДЕПЛОЙ ПРОДУКТА
@@ -125,7 +138,7 @@ rollback_release. На Windows 0.3.0 манифесты с network.host не п�
 |---|---|
 | `README.md` | обзор, быстрый старт (Linux и Windows), публикация, ключи |
 | `AGENTS.md` | регламент оператора: установка (Linux/Windows), ключи, MCP, деплой, ошибки, edge |
-| `canon/13_WINDOWS_PLATFORM.md` | Windows-хост: named pipes, ACL, автозапуск, гейт host-network |
+| `canon/13_WINDOWS_PLATFORM.md` | Windows-хост: named pipes, ACL, автозапуск, гейт host-network, уровни поддержки, обновление |
 | `canon/06_MCP_TOOLS_AND_AGENT_PROTOCOL.md` | протокол MCP и инструменты |
 | `canon/07_SECURITY_KEYS_AND_AUDIT.md` | ключи, секреты, аудит |
 | `canon/03_APP_TYPES_AND_MANIFEST.md` | поля манифеста релиза |

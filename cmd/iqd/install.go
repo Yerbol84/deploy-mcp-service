@@ -116,11 +116,15 @@ func install(ctx context.Context, dataDir string) error {
 		r := &edge.Runner{D: dc, L: l, DataDir: dataDir,
 			ServeAddr: envOr("IQD_SERVE_URL", platform.EdgeServeAddrDefault()),
 			Network:   envOr("IQD_EDGE_NETWORK", platform.EdgeNetworkDefault())}
-		u, err := edge.SetupQuick(ctx, l, r)
+		res, err := edge.SetupQuick(ctx, l, r)
 		if err != nil {
 			return fmt.Errorf("edge quick-tunnel: %w", err)
 		}
-		mode, host, url = "quick-tunnel", edge.HostFromURL(u), u
+		if !res.Reachable {
+			// ADR-113 / IQD-WIN-018: мастер не падает, но честно предупреждает.
+			fmt.Fprintf(out, "ВНИМАНИЕ: адрес %s пока не отвечает снаружи (%s). Проверьте позже: iqd cli edge status; стабильный вариант: iqd cli edge cloudflare.\n", res.URL, res.Reason)
+		}
+		mode, host, url = "quick-tunnel", edge.HostFromURL(res.URL), res.URL
 	}
 
 	// 5. config.json — serve читает edge-параметры при старте.

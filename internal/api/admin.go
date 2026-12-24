@@ -72,7 +72,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(s.Pepper) > 0 {
-		http.SetCookie(w, newAdminCookie(s.Pepper))
+		http.SetCookie(w, newAdminCookie(s.Pepper, requestIsHTTPS(r)))
 	}
 	s.auditAdmin(r, "login", "owner", "ok")
 	writeJSON(w, map[string]any{"ok": true, "admin": true})

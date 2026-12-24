@@ -159,21 +159,37 @@ func SetupCloudflare(ctx context.Context, l *ledger.Ledger, r *Runner, d Driver)
 	return url, nil
 }
 
-// SetupQuick поднимает quick-tunnel и сохраняет URL.
-func SetupQuick(ctx context.Context, l *ledger.Ledger, r *Runner) (string, error) {
-	url, err := r.QuickTunnel(ctx)
+// SetupQuick поднимает quick-tunnel, проверяет публичную доступность и сохраняет URL и итог
+// проверки в edge_state (ADR-113, IQD-WIN-018). Ошибка проверки не является ошибкой SetupQuick:
+// вызывающий сам решает (CLI — ненулевой код, мастер install — предупреждение).
+func SetupQuick(ctx context.Context, l *ledger.Ledger, r *Runner) (QuickResult, error) {
+	res, err := r.QuickTunnel(ctx)
 	if err != nil {
-		return "", err
+		return QuickResult{}, err
+	}
+	saveQuickState(ctx, l, r, res)
+	return res, nil
+}
+
+// saveQuickState фиксирует URL, итог проверки и файл edge/url для карточки.
+func saveQuickState(ctx context.Context, l *ledger.Ledger, r *Runner, res QuickResult) {
+	reachable := "false"
+	if res.Reachable {
+		reachable = "true"
+	}
+	checked := res.CheckedAt
+	if checked.IsZero() {
+		checked = time.Now()
 	}
 	_ = SaveState(ctx, l, map[string]string{
-		stateMode: "quick-tunnel", stateHost: HostFromURL(url), stateURL: url, stateEdgeCtr: edgeContainer,
+		stateMode: "quick-tunnel", stateHost: HostFromURL(res.URL), stateURL: res.URL, stateEdgeCtr: edgeContainer,
+		stateEdgeReachable: reachable, stateEdgeCheckedAt: checked.UTC().Format(time.RFC3339),
 	})
 	// URL у quick-tunnel меняется при рестарте: пишем в отдельный файл для «карточки».
 	if f := urlFilePath(r); f != "" {
 		_ = os.MkdirAll(filepath.Dir(f), 0o755)
-		_ = os.WriteFile(f, []byte(url+"\n"), 0o644)
+		_ = os.WriteFile(f, []byte(res.URL+"\n"), 0o644)
 	}
-	return url, nil
 }
 
 func tokenFilePath(r *Runner) string {
@@ -194,6 +210,8 @@ type Status struct {
 	Host      string `json:"host"`
 	TunnelID  string `json:"tunnel_id,omitempty"`
 	Tunnel    string `json:"tunnel_name,omitempty"`
+	Reachable bool   `json:"reachable"`
+	CheckedAt string `json:"checked_at,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
@@ -201,7 +219,8 @@ type Status struct {
 func LoadStatus(ctx context.Context, l *ledger.Ledger) Status {
 	st := LoadState(ctx, l)
 	return Status{Mode: st[stateMode], URL: st[stateURL], Host: st[stateHost],
-		TunnelID: st[stateTunnelID], Tunnel: st[stateTunnelNm]}
+		TunnelID: st[stateTunnelID], Tunnel: st[stateTunnelNm],
+		Reachable: st[stateEdgeReachable] == "true", CheckedAt: st[stateEdgeCheckedAt]}
 }
 
 // WaitHTTPS проверяет, что снаружи https://<host>/healthz отвечает (с таймаутом).

@@ -50,6 +50,15 @@ func TestCapabilitiesPlatform(t *testing.T) {
 	if out.Data.Platform["executor_transport"] != platform.ExecutorTransport() {
 		t.Fatalf("platform.executor_transport=%v", out.Data.Platform["executor_transport"])
 	}
+	// IQD-WIN-016 / ADR-112: support и windows_build отражаются в capabilities.
+	if out.Data.Platform["support"] != string(platform.HostSupportTier()) {
+		t.Fatalf("platform.support=%v, ждали %q", out.Data.Platform["support"], platform.HostSupportTier())
+	}
+	if wb, ok := out.Data.Platform["windows_build"]; !ok {
+		t.Fatal("platform.windows_build отсутствует")
+	} else if int(wb.(float64)) != platform.WindowsBuild() {
+		t.Fatalf("platform.windows_build=%v, ждали %d", wb, platform.WindowsBuild())
+	}
 }
 
 // IQD-WIN-010/014: integration_check сообщает транспорт исполнителя текущей платформы.

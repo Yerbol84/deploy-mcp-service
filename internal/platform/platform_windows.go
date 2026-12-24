@@ -8,10 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // defaultDockerPipe — штатный named pipe Docker Desktop (WSL2-бэкенд).
@@ -149,6 +152,38 @@ func SecretProtection() string { return "ACL: owner/SYSTEM/Administrators" }
 
 // SQLiteDSN — DSN ledger с Windows-путём в формате file:///C:/...
 func SQLiteDSN(path string) string { return sqliteDSN(path, true) }
+
+// HostSupportTier — уровень поддержки текущего Windows-хоста (IQD-WIN-016, ADR-112).
+func HostSupportTier() SupportTier {
+	build, caption := windowsVersionInfo()
+	return WindowsSupportTier(build, caption)
+}
+
+// WindowsBuild — номер сборки Windows (CurrentBuildNumber); 0, если реестр недоступен.
+func WindowsBuild() int {
+	build, _ := windowsVersionInfo()
+	return build
+}
+
+// windowsVersionInfo читает номер сборки и название редакции из реестра
+// (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion), без устаревшего GetVersionEx.
+func windowsVersionInfo() (int, string) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, registry.QUERY_VALUE)
+	if err != nil {
+		return 0, ""
+	}
+	defer k.Close()
+	buildStr, _, _ := k.GetStringValue("CurrentBuildNumber")
+	product, _, _ := k.GetStringValue("ProductName")
+	installType, _, _ := k.GetStringValue("InstallationType")
+	caption := product
+	// Server-редакции не поддерживаются даже при схожем ProductName — помечаем явно.
+	if strings.HasPrefix(strings.ToLower(installType), "server") {
+		caption = "Windows Server"
+	}
+	build, _ := strconv.Atoi(strings.TrimSpace(buildStr))
+	return build, caption
+}
 
 // currentUserSID — SID текущего пользователя в строковом виде (S-1-5-...).
 func currentUserSID() (string, error) {

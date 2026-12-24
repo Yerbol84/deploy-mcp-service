@@ -15,6 +15,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $RepoRoot "scripts\windows\lib.ps1")
 $TaskExecutor = "IQD Executor"
 $TaskServe = "IQD Serve"
 $CurrentUser = "$env:USERDOMAIN\$env:USERNAME"
@@ -58,22 +59,26 @@ function Test-DockerPipe {
     return (Test-Path -LiteralPath '\\.\pipe\docker_engine')
 }
 
-function Test-DockerReady {
-    try {
-        $null = & docker info 2>&1
-        return ($LASTEXITCODE -eq 0)
-    } catch {
-        return $false
-    }
-}
+# Test-DockerReady lives in lib.ps1 (IQD-WIN-015): exit code only, stderr ignored.
 
 function Test-InDockerUsers {
-    try {
-        $out = & whoami /groups 2>$null
-        return [bool]($out | Select-String -SimpleMatch "docker-users")
-    } catch {
-        return $false
+    $res = Invoke-NativeCapture "whoami" @("/groups")
+    if ($res.ExitCode -ne 0) { return $false }
+    return [bool]($res.Output | Select-String -SimpleMatch "docker-users")
+}
+
+# Returns the support tier of the current host (ADR-112, IQD-WIN-016):
+# supported | unsupported (allowed with a warning) | rejected (stop).
+function Assert-WindowsSupportTier {
+    $info = Get-WindowsBuildInfo
+    $tier = Get-WindowsSupportTier $info.Build $info.Caption
+    if ($tier -eq "rejected") {
+        Fail ("Unsupported Windows build {0} ({1}). Required: Windows 10 22H2 (19045+) or Windows 11 (IQD-WIN-001, ADR-112)." -f $info.Build, $info.Caption)
     }
+    if ($tier -eq "unsupported") {
+        Write-Log ("WARNING: unsupported Windows build {0} ({1}); runtime proceeds and reports platform.support=unsupported (IQD-WIN-016)." -f $info.Build, $info.Caption)
+    }
+    return $tier
 }
 
 function Add-ToDockerUsers {
@@ -170,18 +175,7 @@ function Wait-Healthy([int]$Seconds = 60) {
     Fail "serve did not become healthy at $HealthUrl (last: $last)"
 }
 
-# Windows PowerShell 5.1 does not escape embedded double quotes when passing arguments
-# to native executables; JSON values such as ["*"] would lose their quotes.
-function ConvertTo-NativeArg([string]$Value) {
-    if ($PSVersionTable.PSVersion -ge [version]"7.3") { return $Value }
-    return $Value.Replace('"', '\"')
-}
-
-function ConvertTo-NativeArgs([string[]]$Values) {
-    $out = @()
-    foreach ($v in $Values) { $out += (ConvertTo-NativeArg $v) }
-    return $out
-}
+# ConvertTo-NativeArg/ConvertTo-NativeArgs live in lib.ps1 (shared with tests).
 
 function Test-DockerAutostart {
     $paths = @(
@@ -206,6 +200,7 @@ function Test-DockerAutostart {
 function Cmd-Up {
     $dir = Resolve-DataDir
     $bin = Resolve-Binary
+    $null = Assert-WindowsSupportTier
     Ensure-Docker
     foreach ($sub in @("", "logs", "run", "secrets", "bin")) {
         $p = if ($sub) { Join-Path $dir $sub } else { $dir }
@@ -296,7 +291,8 @@ function Cmd-Key {
     $env:IQD_DATA_DIR = $dir
     $env:IQD_PEPPER_FILE = Join-Path $dir "secrets\pepper"
     $scopeArgs = ConvertTo-NativeArgs @("cli", "--data", $dir, "scope-create", "--name", $scope, "--role", $role, "--products", $products, "--caps", $caps)
-    $null = & $bin @scopeArgs 2>$null
+    # scope-create may fail with "already exists" on a repeated call: that is not an error here.
+    $null = Invoke-NativeQuiet $bin $scopeArgs
     Write-Log "key (shown once):"
     $keyArgs = ConvertTo-NativeArgs @("cli", "--data", $dir, "key-create", "--scope", $scope)
     & $bin @keyArgs
@@ -328,15 +324,31 @@ function Cmd-Uninstall {
     }
     Cmd-Down
     if (Get-Command "docker" -ErrorAction SilentlyContinue) {
-        try {
-            $ids = @(& docker ps -aq --filter "label=iqd.managed=true" 2>$null)
-            if ($ids.Count -gt 0) { & docker rm -f @ids | Out-Null }
-            $nets = @(& docker network ls -q --filter "label=iqd.managed=true" 2>$null)
-            if ($nets.Count -gt 0) { & docker network rm @nets 2>$null | Out-Null }
-            $vols = @(& docker volume ls -q 2>$null | Where-Object { $_ -match '^iqd_' })
-            if ($vols.Count -gt 0) { & docker volume rm @vols 2>$null | Out-Null }
-        } catch {
-            Write-Log "docker cleanup warning: $($_.Exception.Message)"
+        # All docker calls go through lib.ps1 helpers (IQD-WIN-015): exit codes are checked,
+        # stderr diagnostics never abort cleanup.
+        $ps = Invoke-NativeCapture "docker" @("ps", "-aq", "--filter", "label=iqd.managed=true")
+        if ($ps.ExitCode -ne 0) {
+            Write-Log "docker cleanup warning: docker ps failed (exit $($ps.ExitCode))"
+        } elseif ($ps.Output.Count -gt 0) {
+            $rc = Invoke-NativeQuiet "docker" (@("rm", "-f") + $ps.Output)
+            if ($rc -ne 0) { Write-Log "docker cleanup warning: docker rm failed (exit $rc)" }
+        }
+        $nets = Invoke-NativeCapture "docker" @("network", "ls", "-q", "--filter", "label=iqd.managed=true")
+        if ($nets.ExitCode -ne 0) {
+            Write-Log "docker cleanup warning: docker network ls failed (exit $($nets.ExitCode))"
+        } elseif ($nets.Output.Count -gt 0) {
+            $rc = Invoke-NativeQuiet "docker" (@("network", "rm") + $nets.Output)
+            if ($rc -ne 0) { Write-Log "docker cleanup warning: docker network rm failed (exit $rc)" }
+        }
+        $vols = Invoke-NativeCapture "docker" @("volume", "ls", "-q")
+        if ($vols.ExitCode -ne 0) {
+            Write-Log "docker cleanup warning: docker volume ls failed (exit $($vols.ExitCode))"
+        } else {
+            $iqdVols = @($vols.Output | Where-Object { $_ -match '^iqd_' })
+            if ($iqdVols.Count -gt 0) {
+                $rc = Invoke-NativeQuiet "docker" (@("volume", "rm") + $iqdVols)
+                if ($rc -ne 0) { Write-Log "docker cleanup warning: docker volume rm failed (exit $rc)" }
+            }
         }
     }
     # Safety: remove only a real IQD data dir (never a drive root or an arbitrary folder).

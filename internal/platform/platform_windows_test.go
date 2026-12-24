@@ -193,3 +193,18 @@ func TestWindowsDiskUsage(t *testing.T) {
 		t.Fatalf("disk usage: pct=%d free=%d", pct, free)
 	}
 }
+
+// IQD-WIN-016 / ADR-112: реестр читается, tier согласован с build и не rejected на Win10/11.
+func TestWindowsSupportInfo(t *testing.T) {
+	build := WindowsBuild()
+	if build == 0 {
+		t.Fatal("WindowsBuild()=0: не прочитан CurrentBuildNumber из реестра")
+	}
+	tier := HostSupportTier()
+	if tier == SupportRejected {
+		t.Fatalf("текущий хост (build %d) получил tier=rejected; проверьте WindowsSupportTier", build)
+	}
+	if build < 19041 && tier != SupportRejected {
+		t.Fatalf("build %d < 19041 должен быть rejected, получено %q", build, tier)
+	}
+}

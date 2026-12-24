@@ -61,6 +61,11 @@ jobs:
           }
           if ($bad -gt 0) { exit 1 }
           Write-Host "checked $($files.Count) PowerShell script(s)"
+      - name: PowerShell regression (IQD-WIN-015/016)
+        shell: powershell
+        run: |
+          & .\scripts\windows\test-scripts.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   image:
     name: образ

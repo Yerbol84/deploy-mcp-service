@@ -152,12 +152,14 @@ func (s *Server) sameOrigin(r *http.Request, origin string) bool {
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	type health struct {
-		Status  string `json:"status"`
-		Version string `json:"version"`
-		Edge    string `json:"edge_mode"`
-		Ledger  bool   `json:"ledger"`
+		Status          string `json:"status"`
+		Version         string `json:"version"`
+		Edge            string `json:"edge_mode"`
+		Ledger          bool   `json:"ledger"`
+		PlatformSupport string `json:"platform_support"`
 	}
-	h := health{Status: "ok", Version: s.Cfg.Version, Edge: s.Cfg.Edge.Mode, Ledger: s.L.Ping(r.Context()) == nil}
+	h := health{Status: "ok", Version: s.Cfg.Version, Edge: s.Cfg.Edge.Mode, Ledger: s.L.Ping(r.Context()) == nil,
+		PlatformSupport: string(platform.HostSupportTier())}
 	if !h.Ledger {
 		h.Status = "degraded"
 	}
@@ -352,11 +354,19 @@ func signSession(pepper []byte, ts string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// newAdminCookie — cookie для будущего входа в дашборд (ворк 007): 12 часов, HttpOnly, Secure, SameSite=Strict.
-func newAdminCookie(pepper []byte) *http.Cookie {
+// newAdminCookie — cookie сессии дашборда: 12 часов, HttpOnly, SameSite=Strict.
+// Secure выставляется по фактической схеме запроса (TLS или X-Forwarded-Proto: https):
+// локальный вход по http://127.0.0.1 не должен требовать HTTPS, иначе браузер не сохранит
+// cookie на loopback-стенде (ADR-114).
+func newAdminCookie(pepper []byte, secure bool) *http.Cookie {
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	return &http.Cookie{Name: adminSessionKey, Value: ts + "." + signSession(pepper, ts), Path: "/",
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600}
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 12 * 3600}
+}
+
+// requestIsHTTPS — запрос пришёл по HTTPS (напрямую или через доверенный прокси туннеля).
+func requestIsHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
 // proxyMCP передаёт запрос исполнителю без изменения заголовков: ключ проверяется там.

@@ -58,3 +58,31 @@ func TestPrivateSDDL(t *testing.T) {
 		}
 	}
 }
+
+// IQD-WIN-016 / ADR-112: двухуровневая поддержка Windows — табличные пороги.
+func TestWindowsSupportTier(t *testing.T) {
+	cases := []struct {
+		build   int
+		caption string
+		want    SupportTier
+	}{
+		{19041, "Microsoft Windows 10 Pro", SupportUnsupported},
+		{19044, "Microsoft Windows 10 Enterprise", SupportUnsupported},
+		{19045, "Microsoft Windows 10 Pro", SupportSupported},
+		{19045, "Microsoft Windows 10 Home", SupportSupported},
+		{22000, "Microsoft Windows 11 Pro", SupportSupported},
+		{22621, "Microsoft Windows 11 Pro", SupportSupported},
+		// ProductName Windows 11 в реестре бывает "Windows 10 Pro" — решает build.
+		{22631, "Windows 10 Pro", SupportSupported},
+		{17763, "Microsoft Windows 10 Enterprise LTSC 2019", SupportRejected},
+		{20348, "Microsoft Windows Server 2022 Datacenter", SupportRejected},
+		{19045, "Microsoft Windows Server 2022", SupportRejected},
+		{0, "", SupportRejected},
+		{19041, "Windows Server 2019", SupportRejected},
+	}
+	for _, c := range cases {
+		if got := WindowsSupportTier(c.build, c.caption); got != c.want {
+			t.Errorf("WindowsSupportTier(%d, %q)=%q, ждали %q", c.build, c.caption, got, c.want)
+		}
+	}
+}

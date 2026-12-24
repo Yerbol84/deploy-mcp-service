@@ -285,12 +285,21 @@ func edgeCommand(ctx context.Context, dataDir string, args []string, out io.Writ
 		return nil
 	case "quick":
 		fmt.Fprintln(out, "поднимаю quick tunnel (*.trycloudflare.com)…")
-		url, err := edge.SetupQuick(ctx, l, r)
+		res, err := edge.SetupQuick(ctx, l, r)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "адрес: %s\nMCP:   %s/mcp\n", url, url)
+		fmt.Fprintf(out, "адрес: %s\nMCP:   %s/mcp\n", res.URL, res.URL)
 		fmt.Fprintln(out, "внимание: адрес меняется при рестарте контейнера edge (best-effort, без SLA)")
+		if !res.Reachable {
+			// ADR-113 / IQD-WIN-018: URL из лога cloudflared ещё не значит, что адрес доступен снаружи.
+			fmt.Fprintf(out, "ПРОВЕРКА СНАРУЖИ НЕ ПРОЙДЕНА: %s\n", res.Reason)
+			fmt.Fprintln(out, "Туннель запущен, но публичный адрес пока не отвечает: DNS trycloudflare может обновляться")
+			fmt.Fprintln(out, "до минуты, а сеть или прокси хоста может блокировать исходящий трафик cloudflared.")
+			fmt.Fprintln(out, "Повторите проверку: iqd cli edge status; стабильный адрес: iqd cli edge cloudflare")
+			return fmt.Errorf("quick tunnel %s недоступен снаружи: %s", res.URL, res.Reason)
+		}
+		fmt.Fprintf(out, "проверка снаружи: OK (%s/healthz -> 200)\n", res.URL)
 		return nil
 	case "cloudflare":
 		fs := flag.NewFlagSet("edge cloudflare", flag.ExitOnError)

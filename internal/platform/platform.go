@@ -52,6 +52,35 @@ func privateSDDL(userSID string, dir bool) string {
 	return "D:P(A;" + flags + ";GA;;;" + userSID + ")(A;" + flags + ";GA;;;SY)(A;" + flags + ";GA;;;BA)"
 }
 
+// SupportTier — уровень поддержки ОС-хоста (IQD-WIN-016, ADR-112).
+type SupportTier string
+
+const (
+	// SupportSupported — полная поддержка (Linux/macOS; Windows 10 22H2+ и Windows 11).
+	SupportSupported SupportTier = "supported"
+	// SupportUnsupported — работа разрешена с предупреждением (Windows 10 19041–19044).
+	SupportUnsupported SupportTier = "unsupported"
+	// SupportRejected — установка/запуск отклоняются (Windows Server, build < 19041, не-Windows 10/11).
+	SupportRejected SupportTier = "rejected"
+)
+
+// WindowsSupportTier классифицирует Windows-хост по номеру сборки и caption (ADR-112).
+// Правила: build >= 22000 (Windows 11) → supported; Windows 10 с build >= 19045 → supported;
+// Windows 10 с build >= 19041 → unsupported (разрешён с предупреждением); иначе rejected.
+func WindowsSupportTier(build int, caption string) SupportTier {
+	isWin10 := strings.Contains(strings.ToLower(caption), "windows 10")
+	switch {
+	case build >= 22000:
+		return SupportSupported
+	case build >= 19045 && isWin10:
+		return SupportSupported
+	case build >= 19041 && isWin10:
+		return SupportUnsupported
+	default:
+		return SupportRejected
+	}
+}
+
 // envOr возвращает значение переменной окружения или значение по умолчанию.
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {

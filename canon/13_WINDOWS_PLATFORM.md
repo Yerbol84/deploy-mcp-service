@@ -1,7 +1,7 @@
 # 13. Windows-платформа (host)
 
-**Статус:** Proposed (ADR-109…111; принятие — владельцем по процессу IQD-GOV-002).
-Дата: 24.12.2026 · Версия продукта: 0.3.0.
+**Статус:** Proposed (ADR-109…114; принятие — владельцем по процессу IQD-GOV-002).
+Дата: 24.12.2026 · Версия продукта: 0.4.0.
 
 Windows-хост поддерживается как first-class платформа для `serve` и `executor`; продукты
 остаются Linux OCI-контейнерами (IQD-SCOPE-008). Windows-контейнеры по-прежнему вне области
@@ -10,7 +10,7 @@ Windows-хост поддерживается как first-class платфор�
 ## Правила
 | ID | Правило | Обоснование | Проверка |
 |---|---|---|---|
-| IQD-WIN-001 | Поддерживаемый Windows-хост: Windows 10 22H2 (build 19045+) или Windows 11 с Docker Desktop (WSL2-бэкенд); Windows-контейнеры не поддерживаются | Честные границы платформы | Preflight `install.ps1`; `get_capabilities.platform` |
+| IQD-WIN-001 | Поддерживаемый Windows-хост: Windows 10 22H2 (build 19045+) или Windows 11 с Docker Desktop (WSL2-бэкенд); Windows 10 19041–19044 — уровень `unsupported` с предупреждением (IQD-WIN-016); Windows Server, сборки ниже 19041 и Windows-контейнеры не поддерживаются | Честные границы платформы | Preflight `install.ps1`; `get_capabilities.platform` |
 | IQD-WIN-002 | На Windows `serve` и `executor` — нативные процессы `iqd.exe` от обычного пользователя; права администратора в рантайме не требуются | Наименьшие привилегии; нет root-обходов | Windows CI; acceptance AC7 |
 | IQD-WIN-003 | Docker Engine API на Windows доступен только через штатный named pipe `\\.\pipe\docker_engine` (или явно заданный `IQD_DOCKER_SOCK`); TCP-эндпоинт без TLS и root-контейнеры для доступа к сокету запрещены | Штатный механизм Docker Desktop, без новых сетевых поверхностей | Тест `platform.DockerEndpoint`; ревью |
 | IQD-WIN-004 | Канал `serve`↔`executor` на Windows — named pipe `\\.\pipe\iqd-executor-<hash>` с protected DACL: текущий пользователь, SYSTEM, Администраторы; на Linux остаётся unix-socket 0600 | Сокет-права Linux в WSL2 VM не переносятся; pipe ACL решает задачу штатно | Windows-тест DACL pipe; Linux-тест 0600 |
@@ -27,6 +27,7 @@ Windows-хост поддерживается как first-class платфор�
 | IQD-WIN-015 | Проверки готовности внешних CLI в PowerShell-скриптах не зависят от диагностического вывода в stderr: решение принимается только по коду возврата при локально пониженном `$ErrorActionPreference` | Docker 20.10 пишет WARNING в stderr, а Windows PowerShell 5.1 при EAP=Stop превращает перенаправленный stderr в исключение | PS-регрессия `scripts/windows/test-scripts.ps1` в CI-job `windows` |
 | IQD-WIN-016 | Поддержка Windows двухуровневая: supported — Windows 10 22H2 (19045+) и Windows 11; unsupported-but-allowed — Windows 10 19041–19044 с явным предупреждением и отражением в `get_capabilities.platform` (`support`, `windows_build`); жёсткий отказ — только вне Windows 10/11 | Рантайм на 19041 подтверждён приёмкой; честный статус лучше тупика установки (ADR-112) | Тесты tier-функции; preflight `install.ps1`; acceptance |
 | IQD-WIN-017 | Обновление на Windows документировано: бэкап каталога данных → `down` → замена/пересборка `iqd.exe` → `up`; версия и пути берутся из бинарника, а не из сохранённого `config.json`; данные, ключи, релизы и продукты сохраняются | Владелец обновляется с каждым релизом; устаревшая версия в конфиге вводит в заблуждение | Тест `config.Load`; README/AGENTS; acceptance N-1 → N |
+| IQD-WIN-018 | Quick tunnel после получения URL проверяется на публичную доступность: DNS хоста и `GET /healthz` → 200 с ретраями (таймаут `IQD_EDGE_CHECK_SECONDS`, по умолчанию 45 с); итог `reachable`/`reason`/`checked_at` сохраняется в `edge_state` и виден в `edge status`; CLI `edge quick` при неуспехе возвращает ненулевой код, мастер установки — предупреждение | URL из лога cloudflared не гарантирует доступность снаружи (DNS/сеть/прокси хоста) | Тесты `internal/edge/verify_test.go`; acceptance |
 
 ## Модель платформы
 
@@ -45,8 +46,10 @@ Windows-хост поддерживается как first-class платфор�
 ## Проверка
 - Unit-тесты: `internal/platform` (unix + windows build tags), `internal/runtime`
   (гейт host-network, выбор probe), `internal/edge` (спецификация контейнера).
-- CI: `windows-latest` job + cross-build; Linux `make ci` без изменений.
-- Приёмка на чистой Windows-машине: AC1–AC7 из `work/014-windows-native/REPORT.md`.
+- CI: `windows-latest` job (включая PS-регрессию `scripts/windows/test-scripts.ps1`) + cross-build;
+  Linux `make ci` без изменений.
+- Приёмка на чистой Windows-машине: AC1–AC7 из `work/014-windows-native/REPORT.md`;
+  исправления приёмки 0.3.0 — `work/015-windows-acceptance/REPORT.md`.
 
 ## Условия пересмотра
 Включение `network.host` на Windows — после проверки Docker Desktop host networking на

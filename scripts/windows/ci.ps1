@@ -54,6 +54,10 @@ foreach ($s in $scripts) {
 if ($bad -gt 0) { Fail "PowerShell syntax errors" }
 Write-Host ("[ci] checked {0} PowerShell script(s)" -f $scripts.Count)
 
+Step "PowerShell regression (IQD-WIN-015/016)"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Here "test-scripts.ps1")
+if ($LASTEXITCODE -ne 0) { Fail "PowerShell regression failed (exit $LASTEXITCODE)" }
+
 if (-not $SkipCanon) {
     Step "canon (python)"
     $pyExe = $null

@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -26,6 +28,9 @@ const (
 	stateZoneID   = "edge_zone_id"
 	stateAcctID   = "edge_account_id"
 	stateEdgeCtr  = "edge_container" // имя контейнера cloudflared
+	// Итог проверки публичной доступности quick tunnel (ADR-113, IQD-WIN-018).
+	stateEdgeReachable = "edge_reachable"  // true | false
+	stateEdgeCheckedAt = "edge_checked_at" // RFC3339 UTC
 )
 
 // CloudflaredImage — закреплённый образ cloudflared (IQD-STK-014: digest, не тег в проде).
@@ -45,6 +50,11 @@ type Runner struct {
 	Image string
 	// DataDir — каталог данных (файл токена туннеля, 0400).
 	DataDir string
+	// Проверка публичной доступности quick tunnel (ADR-113); нулевые значения — по умолчанию.
+	CheckResolver *net.Resolver
+	CheckClient   *http.Client
+	CheckTimeout  time.Duration
+	CheckInterval time.Duration
 }
 
 func (r *Runner) image() string {
@@ -81,12 +91,14 @@ const edgeContainer = "iqd-cloudflared"
 // QuickTunnel поднимает cloudflared без аккаунта (trycloudflare.com). URL ловится из лога.
 var QuickURLRe = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
 
-// QuickTunnel запускает быстрый туннель и возвращает публичный URL (из журнала контейнера).
-func (r *Runner) QuickTunnel(ctx context.Context) (string, error) {
+// QuickTunnel запускает быстрый туннель, ловит публичный URL из журнала контейнера и
+// проверяет, что адрес реально доступен снаружи (ADR-113, IQD-WIN-018). Ошибка проверки
+// не отменяет туннель: она фиксируется в QuickResult.Reachable/Reason.
+func (r *Runner) QuickTunnel(ctx context.Context) (QuickResult, error) {
 	// Временные неудачные попытки не оставляют «наслоений» контейнеров.
 	_ = r.D.ForceRemove(ctx, edgeContainer)
 	if err := r.ensureImage(ctx); err != nil {
-		return "", err
+		return QuickResult{}, err
 	}
 	spec := docker.ContainerSpec{
 		Name:  edgeContainer,
@@ -102,26 +114,32 @@ func (r *Runner) QuickTunnel(ctx context.Context) (string, error) {
 		spec.Networks = []string{r.network()}
 	}
 	if _, err := r.D.CreateContainer(ctx, spec); err != nil {
-		return "", err
+		return QuickResult{}, err
 	}
 	if err := r.D.Start(ctx, edgeContainer); err != nil {
 		_ = r.D.ForceRemove(ctx, edgeContainer)
-		return "", err
+		return QuickResult{}, err
 	}
 	deadline := time.Now().Add(45 * time.Second)
 	for {
 		logs, _ := r.D.Logs(ctx, edgeContainer, 200, 1<<16)
 		if u := QuickURLRe.FindString(string(logs)); u != "" {
-			return u, nil
+			res := QuickResult{URL: u}
+			res.Reachable, res.Reason = VerifyPublicURL(ctx, u, PublicCheck{
+				Resolver: r.CheckResolver, Client: r.CheckClient,
+				Timeout: r.CheckTimeout, Interval: r.CheckInterval,
+			})
+			res.CheckedAt = time.Now().UTC()
+			return res, nil
 		}
 		if time.Now().After(deadline) {
 			_ = r.D.ForceRemove(ctx, edgeContainer)
-			return "", errors.New("quick tunnel: URL не получен за 45с")
+			return QuickResult{}, errors.New("quick tunnel: URL не получен за 45с")
 		}
 		select {
 		case <-ctx.Done():
 			_ = r.D.ForceRemove(ctx, edgeContainer)
-			return "", ctx.Err()
+			return QuickResult{}, ctx.Err()
 		case <-time.After(700 * time.Millisecond):
 		}
 	}
