@@ -32,6 +32,35 @@ jobs:
       - run: make vet
       - run: make test
       - run: make build
+      - name: cross-build windows
+        run: make build-windows
+
+  windows:
+    name: windows (vet, test, build, powershell)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -trimpath -o bin/iqd.exe ./cmd/iqd
+      - name: PowerShell syntax (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $files = @((Resolve-Path "run_local.ps1").Path) + @(Get-ChildItem "scripts\windows\*.ps1" | ForEach-Object { $_.FullName })
+          $bad = 0
+          foreach ($f in $files) {
+            $errs = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$errs)
+            if ($errs -and $errs.Count -gt 0) {
+              $bad++
+              $errs | ForEach-Object { Write-Host "$f: $($_.Message) (line $($_.Extent.StartLineNumber))" }
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+          Write-Host "checked $($files.Count) PowerShell script(s)"
 
   image:
     name: образ

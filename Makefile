@@ -1,15 +1,20 @@
 SHELL := /bin/sh
-VERSION ?= 0.2.0
+VERSION ?= 0.3.0
 IMAGE ?= iqd:$(VERSION)
 GO ?= go
 
-.PHONY: all build test vet verify lint ci image up down logs clean
+.PHONY: all build build-windows test vet verify lint ci image up down logs clean
 
 all: verify build
 
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.buildVersion=$(VERSION)" -o bin/iqd ./cmd/iqd
+
+# Нативная Windows-сборка (IQD-WIN-001/014): тот же iqd.exe, кросс-компиляция без CGO.
+build-windows:
+	mkdir -p bin
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.buildVersion=$(VERSION)" -o bin/iqd.exe ./cmd/iqd
 
 test:
 	$(GO) test ./...

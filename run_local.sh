@@ -19,7 +19,7 @@ need_docker() {
 
 init_data() {
   # Данные узла — named volume iqdeploymcp-data (том создаётся Docker-ом с владельцем из образа).
-  if docker run --rm -v "$VOLUME:/d" --entrypoint sh iqd:${IQD_VERSION:-0.2.0} -c 'test -f /d/ledger.sqlite' 2>/dev/null; then
+  if docker run --rm -v "$VOLUME:/d" --entrypoint sh iqd:${IQD_VERSION:-0.3.0} -c 'test -f /d/ledger.sqlite' 2>/dev/null; then
     return 0
   fi
   log "первичная инициализация тома $VOLUME"
