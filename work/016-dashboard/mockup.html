@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="ru" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IQDeployMCP — макет дашборда (work 016)</title>
+<style>
+/* Макет дизайна (work 016). В продукте CSS/JS выносятся в embedded-файлы без inline
+   (CSP default-src 'self'); здесь inline только для автономного просмотра макета. */
+:root{
+  --bg:#f4f6f9; --surface:#ffffff; --surface-2:#eef1f5; --border:#d9dfe7;
+  --text:#17202b; --muted:#5d6978; --accent:#2563eb; --accent-weak:#e6efff;
+  --ok:#15803d; --ok-weak:#e5f5ea; --warn:#b45309; --warn-weak:#fdf0d8;
+  --danger:#b91c1c; --danger-weak:#fde7e7; --info:#1d4ed8; --info-weak:#e6efff;
+  --radius:10px; --radius-sm:6px;
+  --shadow:0 1px 2px rgba(16,24,40,.06),0 6px 18px rgba(16,24,40,.07);
+  --focus:0 0 0 3px rgba(37,99,235,.45);
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root[data-theme="auto"]{
+    --bg:#0d1117; --surface:#161b22; --surface-2:#1c2430; --border:#30363d;
+    --text:#e6edf3; --muted:#9aa7b4; --accent:#58a6ff; --accent-weak:#17304d;
+    --ok:#3fb950; --ok-weak:#12301c; --warn:#d29922; --warn-weak:#3a2c0a;
+    --danger:#f85149; --danger-weak:#3d1513; --info:#58a6ff; --info-weak:#17304d;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 22px rgba(0,0,0,.35);
+    --focus:0 0 0 3px rgba(88,166,255,.5);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0d1117; --surface:#161b22; --surface-2:#1c2430; --border:#30363d;
+  --text:#e6edf3; --muted:#9aa7b4; --accent:#58a6ff; --accent-weak:#17304d;
+  --ok:#3fb950; --ok-weak:#12301c; --warn:#d29922; --warn-weak:#3a2c0a;
+  --danger:#f85149; --danger-weak:#3d1513; --info:#58a6ff; --info-weak:#17304d;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 22px rgba(0,0,0,.35);
+  --focus:0 0 0 3px rgba(88,166,255,.5);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 var(--font);background:var(--bg);color:var(--text)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:none;box-shadow:var(--focus);border-radius:var(--radius-sm)}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:8px;top:8px;z-index:100;background:var(--surface);padding:6px 10px;border:1px solid var(--border)}
+.layout{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+aside.side{background:var(--surface);border-right:1px solid var(--border);padding:16px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;align-items:center;gap:8px;padding:6px 10px 14px;font-weight:650;font-size:16px}
+.brand .logo{width:24px;height:24px;border-radius:6px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700}
+.nav-group{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:12px 10px 4px}
+.nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px}
+.nav a:hover{background:var(--surface-2)}
+.nav a.active{background:var(--accent-weak);color:var(--accent);font-weight:600}
+.nav a .ic{width:18px;text-align:center;opacity:.85}
+.nav a .count{margin-left:auto;font-size:12px;color:var(--muted);background:var(--surface-2);padding:0 7px;border-radius:999px}
+.main{min-width:0;display:flex;flex-direction:column}
+header.top{display:flex;align-items:center;gap:12px;padding:12px 24px;border-bottom:1px solid var(--border);background:var(--surface);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+.top .ver{font-size:12px;color:var(--muted);border:1px solid var(--border);padding:1px 7px;border-radius:999px}
+.top .spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:3px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface-2)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--muted)}
+.dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.danger{background:var(--danger)} .dot.info{background:var(--info)}
+.muted{color:var(--muted)}
+.small{font-size:12.5px}
+.content{padding:24px;max-width:1280px;width:100%}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:0 0 12px}
+h3{font-size:14px;margin:0 0 8px}
+.page-head{display:flex;align-items:flex-end;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+.page-head .spacer{flex:1}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 18px;margin-bottom:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px 16px}
+.kpi .label{font-size:12.5px;color:var(--muted)}
+.kpi .val{font-size:26px;font-weight:650;line-height:1.2;margin-top:2px}
+.kpi .sub{font-size:12px;color:var(--muted)}
+.kpi.ok .val{color:var(--ok)} .kpi.warn .val{color:var(--warn)} .kpi.muted .val{color:var(--muted)}
+.health{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.hitem{display:flex;align-items:center;gap:7px;padding:6px 10px;border-radius:8px;background:var(--surface-2);font-size:13px}
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:7px 12px;font-size:13.5px;color:var(--text);text-decoration:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.07);background:var(--accent)}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.danger-ghost{color:var(--danger);border-color:var(--danger);background:transparent}
+.btn.ghost{background:transparent}
+.btn.sm{padding:4px 9px;font-size:12.5px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.badge.ok{background:var(--ok-weak);color:var(--ok)}
+.badge.warn{background:var(--warn-weak);color:var(--warn)}
+.badge.danger{background:var(--danger-weak);color:var(--danger)}
+.badge.muted{background:var(--surface-2);color:var(--muted)}
+.badge.info{background:var(--info-weak);color:var(--info)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{font-weight:600;color:var(--muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);font-size:12px;text-transform:uppercase;letter-spacing:.03em}
+td{padding:10px;border-bottom:1px solid var(--border);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+.mono{font-family:var(--mono);font-size:12.5px}
+.tbl-wrap{overflow-x:auto}
+.prod-name{font-weight:600}
+.prod-sub{font-size:12px;color:var(--muted)}
+.row-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.grid2{display:grid;grid-template-columns:1.4fr .9fr;gap:16px}
+@media (max-width:1000px){.grid2{grid-template-columns:1fr}}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px;overflow-x:auto}
+.tabs button{border:0;background:transparent;padding:9px 12px;border-bottom:2px solid transparent;color:var(--muted);font-size:13.5px}
+.tabs button.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0;font-size:13.5px}
+.dl dt{color:var(--muted)}
+.dl dd{margin:0}
+pre{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;overflow:auto;font-family:var(--mono);font-size:12.5px;line-height:1.5;margin:0}
+.modal-back{position:fixed;inset:0;background:rgba(10,14,20,.55);display:grid;place-items:center;z-index:50;padding:16px}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);max-width:520px;width:100%;padding:20px}
+.modal h2{margin-bottom:8px}
+.modal .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.callout{border-radius:8px;padding:10px 12px;font-size:13px;border:1px solid var(--border);background:var(--surface-2)}
+.callout.warn{background:var(--warn-weak);border-color:transparent;color:var(--warn)}
+.callout.info{background:var(--info-weak);border-color:transparent;color:var(--info)}
+.callout.danger{background:var(--danger-weak);border-color:transparent;color:var(--danger)}
+.toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;flex-direction:column;gap:8px}
+.toast .t{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--ok);box-shadow:var(--shadow);border-radius:8px;padding:10px 14px;font-size:13.5px;max-width:360px}
+.toast .t.err{border-left-color:var(--danger)}
+.hidden{display:none !important}
+.meter{height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden;min-width:90px}
+.meter > i{display:block;height:100%;background:var(--ok)}
+.meter.warn > i{background:var(--warn)} .meter.danger > i{background:var(--danger)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.ops-list{display:flex;flex-direction:column;gap:6px}
+.op{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--surface-2);font-size:13px}
+.maintenance-preview{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:36px 20px;text-align:center}
+.maintenance-preview h3{font-size:19px;margin:0 0 8px}
+.maintenance-preview p{margin:0;color:#cbd5e1;font-size:13.5px}
+.docs{display:grid;grid-template-columns:230px 1fr;gap:18px}
+@media (max-width:800px){.docs{grid-template-columns:1fr}}
+.docs-nav{display:flex;flex-direction:column;gap:2px}
+.docs-nav button{text-align:left;border:0;background:transparent;padding:7px 9px;border-radius:7px;color:var(--text);font-size:13.5px}
+.docs-nav button.active{background:var(--accent-weak);color:var(--accent);font-weight:600}
+.docs-nav .grp{font-size:11px;text-transform:uppercase;color:var(--muted);padding:10px 9px 2px;letter-spacing:.05em}
+.doc-body h3{margin-top:18px}
+.doc-body ul{padding-left:20px;margin:6px 0}
+.doc-body code{font-family:var(--mono);font-size:12.5px;background:var(--surface-2);padding:1px 5px;border-radius:4px}
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:12px;font-size:13px}
+.field label{color:var(--muted);font-size:12.5px}
+.field input,.field select,.field textarea{background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:8px 10px;width:100%}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+@media (max-width:800px){.form-grid{grid-template-columns:1fr}}
+.checkbox{display:flex;align-items:center;gap:7px;font-size:13px}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr}
+  aside.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;border-right:0;border-bottom:1px solid var(--border)}
+  .brand{padding:4px 8px}
+  .nav-group{display:none}
+  .nav{display:flex;flex-wrap:wrap;gap:4px}
+  .nav a .count{display:none}
+  .content{padding:16px}
+  header.top{padding:10px 16px}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">К содержимому</a>
+<div class="layout">
+  <aside class="side">
+    <div class="brand"><span class="logo">IQ</span> IQDeployMCP</div>
+    <div class="nav-group">Мониторинг</div>
+    <nav class="nav" id="nav">
+      <a href="#/overview" data-view="overview"><span class="ic">◧</span> Обзор</a>
+      <a href="#/products" data-view="products"><span class="ic">▦</span> Продукты <span class="count" id="nav-prod-count">5</span></a>
+      <a href="#/deploy" data-view="deploy"><span class="ic">⇪</span> Деплой</a>
+      <a href="#/operations" data-view="operations"><span class="ic">≡</span> Операции <span class="count" id="nav-op-count">1</span></a>
+      <div class="nav-group">Знание и доступ</div>
+      <a href="#/docs" data-view="docs"><span class="ic">▤</span> Документация</a>
+      <a href="#/access" data-view="access"><span class="ic">⚿</span> Доступ</a>
+      <a href="#/audit" data-view="audit"><span class="ic">⌕</span> Аудит</a>
+      <a href="#/system" data-view="system"><span class="ic">⚙</span> Система</a>
+    </nav>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <span class="pill" id="node-pill"><span class="dot ok"></span> узел: ok</span>
+      <span class="ver">v0.5.0 (макет)</span>
+      <span class="muted small" id="updated">обновлено только что</span>
+      <span class="spacer"></span>
+      <button class="btn sm ghost" id="theme-btn" title="Переключить тему">◐ Тема</button>
+      <button class="btn sm ghost" id="logout-btn">Выйти</button>
+    </header>
+
+    <main class="content" id="main">
+
+      <!-- ОБЗОР -->
+      <section data-page="overview">
+        <div class="page-head">
+          <div><h1>Обзор</h1><div class="muted small">Состояние узла и продуктов — с одного экрана</div></div>
+          <span class="spacer"></span>
+          <button class="btn sm" id="refresh-btn">⟳ Обновить</button>
+        </div>
+        <div class="kpis" id="kpis"></div>
+        <div class="card">
+          <h2>Здоровье узла</h2>
+          <div class="health">
+            <span class="hitem"><span class="dot ok"></span> executor: ok</span>
+            <span class="hitem"><span class="dot ok"></span> Docker 20.10.17</span>
+            <span class="hitem"><span class="dot warn"></span> edge: quick-tunnel · недоступен</span>
+            <span class="hitem"><span class="dot ok"></span> диск: 42% · 18.2 ГБ свободно</span>
+            <span class="hitem">Windows 10 (19041) <span class="badge warn">unsupported</span></span>
+          </div>
+        </div>
+        <div class="card" id="active-ops-card">
+          <h2>Активные операции</h2>
+          <div class="ops-list" id="active-ops"></div>
+        </div>
+        <div class="card">
+          <div class="page-head" style="margin-bottom:10px">
+            <h2 style="margin:0">Продукты</h2>
+            <span class="spacer"></span>
+            <a class="btn sm ghost" href="#/products">Все продукты →</a>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Продукт</th><th>Состояние</th><th>Версия / слот</th><th>Домен / адрес</th><th>Контейнеры</th><th>CPU / память</th><th></th></tr></thead>
+              <tbody id="overview-products"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Последние события</h2>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Когда</th><th>Кто</th><th>Что</th><th>Цель</th><th>Итог</th></tr></thead>
+              <tbody id="overview-audit"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ПРОДУКТЫ -->
+      <section data-page="products" class="hidden">
+        <div class="page-head">
+          <div><h1>Продукты</h1><div class="muted small">Список и карточка продукта</div></div>
+          <span class="spacer"></span>
+          <a class="btn primary sm" href="#/deploy">⇪ Задеплоить</a>
+        </div>
+        <div class="card">
+          <div class="tabs" id="prod-filters">
+            <button class="active" data-filter="all">Все</button>
+            <button data-filter="active">Работают</button>
+            <button data-filter="disabled">Выключены</button>
+            <button data-filter="frozen">Заморожены</button>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Продукт</th><th>Состояние</th><th>Версия / слот</th><th>Домен</th><th>Контейнеры</th><th>CPU / память</th><th></th></tr></thead>
+              <tbody id="products-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- КАРТОЧКА ПРОДУКТА -->
+      <section data-page="product" class="hidden">
+        <div class="page-head">
+          <div>
+            <a class="small muted" href="#/products">← Продукты</a>
+            <h1 id="pd-name" style="margin-top:4px">demo-api</h1>
+            <div class="muted small" id="pd-sub"></div>
+          </div>
+          <span class="spacer"></span>
+          <div class="row-actions" id="pd-actions"></div>
+        </div>
+        <div class="kpis" id="pd-kpis"></div>
+        <div class="card">
+          <div class="tabs" id="pd-tabs">
+            <button class="active" data-tab="info">Обзор</button>
+            <button data-tab="logs">Логи</button>
+            <button data-tab="releases">Релизы</button>
+            <button data-tab="secrets">Секреты</button>
+            <button data-tab="settings">Настройки</button>
+          </div>
+          <div id="pd-tab-body"></div>
+        </div>
+      </section>
+
+      <!-- ДЕПЛОЙ -->
+      <section data-page="deploy" class="hidden">
+        <div class="page-head">
+          <div><h1>Деплой</h1><div class="muted small">Образ из реестра → digest → манифест → validate → register → deploy</div></div>
+        </div>
+        <div class="card">
+          <div class="tabs" id="deploy-tabs">
+            <button class="active" data-src="image">Образ из реестра</button>
+            <button data-src="git">Git-репозиторий</button>
+          </div>
+          <div id="deploy-image">
+            <div class="grid2">
+              <div>
+                <div class="field">
+                  <label for="img-ref">Образ (тег или digest)</label>
+                  <input id="img-ref" class="mono" value="redis:7-alpine">
+                </div>
+                <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+                  <button class="btn" id="resolve-btn">Проверить образ</button>
+                  <span class="small muted" id="resolve-res"></span>
+                </div>
+                <div class="form-grid">
+                  <div class="field"><label>Продукт</label><input value="redis-cache"></div>
+                  <div class="field"><label>Версия</label><input value="7.2.1"></div>
+                  <div class="field"><label>Профиль</label><select><option>stateless_web_api</option><option>stateful_with_bundled_db</option><option>worker_service</option></select></div>
+                  <div class="field"><label>Порт приложения</label><input value="6379"></div>
+                  <div class="field"><label>Health path</label><input value="/healthz"></div>
+                  <div class="field"><label>Домены (через запятую)</label><input placeholder="cache.example.com"></div>
+                </div>
+                <div class="callout info small" style="margin-bottom:14px">Манифест проходит те же <code>validate_release → register_release → deploy_release</code>, что и у MCP-агента. Digest фиксируется до регистрации релиза.</div>
+                <button class="btn primary" id="deploy-btn">Зарегистрировать и выложить</button>
+              </div>
+              <div>
+                <h3>Манифест (предпросмотр)</h3>
+                <pre id="manifest-preview">{
+  "api_version": "iqd/v1",
+  "product_id": "redis-cache",
+  "version": "7.2.1",
+  "profile": "stateless_web_api",
+  "artifact": { "image": "redis", "digest": "sha256:…" },
+  "resources": { "cpus": 0.5, "memory_limit": "256M" },
+  "healthcheck": { "type": "http", "path": "/healthz", "port": 6379 }
+}</pre>
+              </div>
+            </div>
+          </div>
+          <div id="deploy-git" class="hidden">
+            <div class="callout warn" style="margin-bottom:12px">
+              <b>Этап 2 (work 017, недоступно).</b> Деплой из git-репозитория появится после ADR-117:
+              клон pinned commit → изолированная сборка образа → фиксация digest → обычный деплой.
+              Никакой имитации: пока используйте образ из реестра или MCP.
+            </div>
+            <div class="field"><label>Git-репозиторий</label><input disabled placeholder="https://github.com/org/app.git"></div>
+            <div class="form-grid">
+              <div class="field"><label>Ветка / commit</label><input disabled placeholder="main"></div>
+              <div class="field"><label>Dockerfile</label><input disabled placeholder="Dockerfile"></div>
+            </div>
+            <button class="btn" disabled>Собрать и выложить</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ОПЕРАЦИИ -->
+      <section data-page="operations" class="hidden">
+        <div class="page-head"><div><h1>Операции</h1><div class="muted small">Деплой, откат, миграции — статус и журнал шагов</div></div></div>
+        <div class="card">
+          <div class="tabs" id="op-filters">
+            <button class="active" data-of="all">Все</button>
+            <button data-of="active">Активные</button>
+            <button data-of="ok">Успешные</button>
+            <button data-of="fail">Ошибки / NEEDS_HUMAN</button>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>Операция</th><th>Продукт</th><th>Вид</th><th>Статус</th><th>Шаг</th><th>Начата</th><th></th></tr></thead>
+              <tbody id="ops-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card" id="op-detail-card">
+          <h2>Журнал операции <span class="mono small muted" id="op-detail-id"></span></h2>
+          <div id="op-journal"></div>
+        </div>
+      </section>
+
+      <!-- ДОКУМЕНТАЦИЯ -->
+      <section data-page="docs" class="hidden">
+        <div class="page-head"><div><h1>Документация</h1><div class="muted small">Встроенные документы — без выхода из дашборда</div></div></div>
+        <div class="card docs">
+          <div class="docs-nav" id="docs-nav"></div>
+          <div class="doc-body" id="doc-body"></div>
+        </div>
+      </section>
+
+      <!-- ДОСТУП -->
+      <section data-page="access" class="hidden">
+        <div class="page-head"><div><h1>Доступ</h1><div class="muted small">Ключи, scopes, гранты, секреты (только запись), заморозка</div></div></div>
+        <div class="card">
+          <div class="tabs" id="access-tabs">
+            <button class="active" data-at="keys">Ключи</button>
+            <button data-at="scopes">Scopes</button>
+            <button data-at="grants">Гранты</button>
+            <button data-at="secrets">Секреты</button>
+          </div>
+          <div id="access-body"></div>
+        </div>
+      </section>
+
+      <!-- АУДИТ -->
+      <section data-page="audit" class="hidden">
+        <div class="page-head"><div><h1>Аудит</h1><div class="muted small">Append-only журнал действий владельца и агентов</div></div></div>
+        <div class="card">
+          <div class="form-grid">
+            <div class="field"><label>Инструмент</label><select><option>все</option><option>product.disable</option><option>deploy_release</option><option>create_key</option></select></div>
+            <div class="field"><label>Результат</label><select><option>все</option><option>ok</option><option>error</option></select></div>
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Когда</th><th>Кто</th><th>Что</th><th>Цель</th><th>Итог</th></tr></thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- СИСТЕМА -->
+      <section data-page="system" class="hidden">
+        <div class="page-head"><div><h1>Система</h1><div class="muted small">Платформа, хранилище, edge, Docker</div></div></div>
+        <div class="grid2">
+          <div class="card">
+            <h2>Узел</h2>
+            <dl class="dl">
+              <dt>healthz</dt><dd><span class="badge ok">ok</span> · v0.5.0 · edge: quick-tunnel</dd>
+              <dt>executor</dt><dd>ok · named pipe</dd>
+              <dt>Docker</dt><dd>20.10.17 (API 1.41) · контейнеров IQD: 7</dd>
+              <dt>Платформа</dt><dd>windows / amd64 · host_network: нет · build 19041 · <span class="badge warn">support: unsupported</span></dd>
+              <dt>Данные</dt><dd class="mono">%LOCALAPPDATA%\IQDeployMCP · ledger 1.8 МБ</dd>
+              <dt>Диск</dt><dd>42% занято · 18.2 ГБ свободно</dd>
+            </dl>
+          </div>
+          <div class="card">
+            <h2>Edge и публикация</h2>
+            <dl class="dl">
+              <dt>Режим</dt><dd>quick-tunnel</dd>
+              <dt>URL</dt><dd class="mono">https://demo-xxxx.trycloudflare.com</dd>
+              <dt>Доступность</dt><dd><span class="badge danger">DNS не резолвится</span> · проверено 12:41</dd>
+              <dt>Подсказка</dt><dd>используйте <code>iqd cli edge cloudflare</code></dd>
+            </dl>
+            <div class="callout info small" style="margin-top:12px">Обновление IQD: Windows — <code>.\run_local.ps1 down</code> → заменить <code>bin\iqd.exe</code> → <code>.\run_local.ps1 up</code>. Linux — <code>docker compose pull &amp;&amp; docker compose up -d</code>.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="toasts" class="toast" aria-live="polite"></div>
+<div id="modal-root"></div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  var state = {
+    products: [
+      { id: 'demo-api', version: '1.2.0', slot: 'b', domain: 'demo.example.com', profile: 'stateless_web_api', policy: 'open', state: 'active', containers: { up: 1, total: 1 }, cpu: 0.4, mem: 28, image: 'ghcr.io/acme/demo-api@sha256:9f2c…', restarts: 0, uptime: '2 мин', health: 'healthy', db: null },
+      { id: 'redis-cache', version: '7.2.0', slot: 'a', domain: '', port: '127.0.0.1:18012', profile: 'stateless_web_api', policy: 'open', state: 'active', containers: { up: 1, total: 1 }, cpu: 0.1, mem: 12, image: 'redis@sha256:4e1a…', restarts: 0, uptime: '1 ч', health: 'healthy', db: null },
+      { id: 'shop-web', version: '0.9.1', slot: 'a', domain: 'shop.example.com', profile: 'stateless_web_api', policy: 'open', state: 'active', containers: { up: 1, total: 1 }, cpu: 0.7, mem: 64, image: 'ghcr.io/acme/shop-web@sha256:1b7d…', restarts: 1, uptime: '14 мин', health: 'healthy', db: { mode: 'bundled', engine: 'postgres', schema: 2 } },
+      { id: 'billing-api', version: '2.4.0', slot: 'b', domain: 'billing.example.com', profile: 'stateful_with_bundled_db', policy: 'signed', state: 'disabled', containers: { up: 0, total: 1 }, cpu: 0, mem: 0, image: 'ghcr.io/acme/billing@sha256:77aa…', restarts: 0, uptime: '—', health: '—', db: { mode: 'bundled', engine: 'postgres', schema: 3 }, disabledAt: '12:40' },
+      { id: 'legacy-cron', version: '0.3.0', slot: 'a', domain: '', port: '—', profile: 'worker_service', policy: 'open', state: 'frozen', containers: { up: 1, total: 1 }, cpu: 0.0, mem: 9, image: 'ghcr.io/acme/cron@sha256:0c9e…', restarts: 0, uptime: '3 д', health: '—', db: null }
+    ],
+    ops: [
+      { id: 'op-7f3a21', product: 'demo-api', kind: 'deploy', status: 'RUNNING', step: 'health', started: '12:44', cls: 'info',
+        journal: [['prepare', 'ok'], ['image', 'ok'], ['create', 'ok'], ['health', 'running…'], ['switch', 'ожидает']] },
+      { id: 'op-6c19b0', product: 'shop-web', kind: 'deploy', status: 'SUCCEEDED', step: 'done', started: '12:18', cls: 'ok',
+        journal: [['prepare', 'ok'], ['database', 'ok'], ['migrate', 'схема 1→2'], ['create', 'ok'], ['health', 'ok'], ['switch', 'слот a']] },
+      { id: 'op-5a02ee', product: 'billing-api', kind: 'rollback', status: 'FAILED_SAFE', step: 'migrate', started: '11:52', cls: 'danger',
+        journal: [['prepare', 'ok'], ['migrate', 'ROLLBACK_INCOMPATIBLE: схема 3 несовместима с релизом 2']] }
+    ],
+    audit: [
+      ['12:40', 'dashboard', 'product.disable', 'billing-api', 'ok'],
+      ['12:18', 'agent:deploy-bot', 'deploy_release', 'shop-web', 'ok'],
+      ['11:52', 'agent:deploy-bot', 'rollback_release', 'billing-api', 'error'],
+      ['11:20', 'dashboard', 'create_key', 'key_7f2a', 'ok'],
+      ['10:05', 'cli', 'product.freeze', 'legacy-cron', 'ok']
+    ],
+    docs: {
+      quickstart: { group: 'Начало', title: 'Быстрый старт', body: '<h3>Установка</h3><ul><li><b>Linux:</b> <code>./run_local.sh up</code></li><li><b>Windows:</b> <code>powershell -File scripts\\windows\\install.ps1</code></li></ul><h3>Первый ключ</h3><p>Войдите в дашборд токеном из <code>secrets/admin.token</code> (Windows: <code>%LOCALAPPDATA%\\IQDeployMCP\\secrets\\admin.token</code>) и создайте ключ в разделе «Доступ».</p>' },
+      disable: { group: 'Продукты и деплой', title: 'Выключение и заглушка', body: '<h3>Что делает выключение</h3><ul><li>Контейнеры продукта останавливаются, данные и релизы сохраняются.</li><li>Пользователь с доменом получает <code>503</code> с <code>Retry-After</code> и страницей «Сервис временно выключен владельцем».</li><li>Продукты без домена (только порт) при выключении недоступны — страница-заглушка для них не работает.</li></ul><h3>Включение</h3><p>Снимает заглушку, запускает активный слот и ждёт health до 60 с.</p>' },
+      deploy: { group: 'Продукты и деплой', title: 'Деплой из дашборда', body: '<h3>Образ из реестра</h3><p>Укажите <code>image:tag</code> или <code>image@sha256:…</code>; IQD выполнит pull и закрепит digest. Далее манифест проходит <code>validate_release → register_release → deploy_release</code>.</p><h3>Git-репозиторий</h3><p>Этап 2 (work 017) — недоступно до реализации изолированного билдера.</p>' },
+      errors: { group: 'Ошибки', title: 'Коды ошибок', body: '<h3>OPERATION_IN_PROGRESS</h3><p>На продукте уже идёт операция — дождитесь завершения.</p><h3>UNSUPPORTED_ON_PLATFORM</h3><p><code>network.host</code> не поддержан на Windows — используйте bridge-сеть.</p><h3>ROLLBACK_INCOMPATIBLE</h3><p>Схема БД несовместима с откатываемым релизом.</p>' },
+      upgrade: { group: 'Платформы', title: 'Обновление IQD', body: '<h3>Windows</h3><p>Бэкап каталога данных → <code>.\\run_local.ps1 down</code> → заменить/пересобрать <code>bin\\iqd.exe</code> → <code>.\\run_local.ps1 up</code>. Данные, ключи, релизы и продукты сохраняются.</p><h3>Linux</h3><p><code>docker compose pull &amp;&amp; docker compose up -d</code>.</p>' }
+    },
+    currentProduct: 'demo-api',
+    pdTab: 'info',
+    filter: 'all',
+    of: 'all',
+    accessTab: 'keys',
+    doc: 'quickstart',
+    opSelected: 'op-7f3a21'
+  };
+
+  var STATE_LABEL = { active: ['Работает', 'ok'], disabled: ['Выключен владельцем', 'warn'], frozen: ['Заморожен', 'muted'], degraded: ['Деградация', 'warn'], failed: ['Ошибка', 'danger'] };
+
+  function toast(text, err) {
+    var t = el('div', 't' + (err ? ' err' : ''), text);
+    $('#toasts').appendChild(t);
+    setTimeout(function () { t.remove(); }, 4000);
+  }
+
+  function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
+
+  function route() {
+    var h = (location.hash || '#/overview').slice(2);
+    var parts = h.split('/');
+    var page = parts[0] || 'overview';
+    if (page === 'products' && parts[1]) { state.currentProduct = decodeURIComponent(parts[1]); page = 'product'; }
+    if (page === 'docs' && parts[1]) state.doc = parts[1];
+    $$('[data-page]').forEach(function (s) { s.classList.toggle('hidden', s.getAttribute('data-page') !== page); });
+    var navKey = page === 'product' ? 'products' : page;
+    $$('#nav a').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-view') === navKey); });
+    if (page === 'overview') renderOverview();
+    if (page === 'products') renderProducts();
+    if (page === 'product') renderProduct();
+    if (page === 'operations') renderOps();
+    if (page === 'docs') renderDocs();
+    if (page === 'access') renderAccess();
+    if (page === 'audit') renderAudit();
+    if (page === 'deploy') renderDeploy();
+  }
+
+  function badge(text, cls) { var b = el('span', 'badge ' + cls); b.appendChild(el('span', 'dot ' + (cls === 'ok' ? 'ok' : cls === 'warn' ? 'warn' : cls === 'danger' ? 'danger' : cls === 'info' ? 'info' : ''))); b.appendChild(document.createTextNode(text)); return b; }
+
+  function stateBadge(p) {
+    var m = STATE_LABEL[p.state] || ['—', 'muted'];
+    if (p.state === 'disabled' && p.disabledAt) return badge(m[0] + ' · ' + p.disabledAt, m[1]);
+    return badge(m[0], m[1]);
+  }
+
+  function counts() {
+    var c = { total: state.products.length, active: 0, disabled: 0, degraded: 0, frozen: 0, failed: 0 };
+    state.products.forEach(function (p) { if (c[p.state] !== undefined) c[p.state]++; });
+    return c;
+  }
+
+  function productRow(p, compact) {
+    var tr = el('tr');
+    var tdName = el('td');
+    var a = el('a', 'prod-name', p.id); a.href = '#/products/' + encodeURIComponent(p.id); a.style.color = 'inherit'; a.style.textDecoration = 'none';
+    tdName.appendChild(a);
+    tdName.appendChild(el('div', 'prod-sub', p.profile + (p.db ? ' · БД ' + p.db.engine + ' (' + p.db.mode + ')' : '')));
+    tr.appendChild(tdName);
+    var tdState = el('td'); tdState.appendChild(stateBadge(p)); tr.appendChild(tdState);
+    tr.appendChild(el('td', 'mono', p.version + ' · слот ' + p.slot));
+    tr.appendChild(el('td', 'mono', p.domain || p.port || '—'));
+    var tdC = el('td'); tdC.textContent = p.containers.up + '/' + p.containers.total + (p.health !== '—' ? ' · ' + p.health : ''); tr.appendChild(tdC);
+    var tdR = el('td'); tdR.textContent = p.cpu.toFixed(1) + ' CPU · ' + p.mem + ' МБ'; tr.appendChild(tdR);
+    var tdA = el('td'); var box = el('div', 'row-actions');
+    var open = el('a', 'btn sm ghost', 'Открыть'); open.href = '#/products/' + encodeURIComponent(p.id); box.appendChild(open);
+    if (p.state === 'disabled') {
+      var en = el('button', 'btn sm', 'Включить'); en.addEventListener('click', function () { askEnable(p); }); box.appendChild(en);
+    } else if (p.state === 'active') {
+      var dis = el('button', 'btn sm danger-ghost', 'Выключить'); dis.addEventListener('click', function () { askDisable(p); }); box.appendChild(dis);
+    }
+    tdA.appendChild(box); tr.appendChild(tdA);
+    return tr;
+  }
+
+  function renderOverview() {
+    var c = counts();
+    var k = $('#kpis'); k.innerHTML = '';
+    [['Продуктов', c.total, '', 'muted'], ['Работают', c.active, '', 'ok'], ['Выключены', c.disabled, 'владельцем', 'warn'], ['Требуют внимания', 1, 'FAILED_SAFE / frozen', 'warn'], ['Диск', '42%', '18.2 ГБ свободно', '']].forEach(function (x) {
+      var d = el('div', 'kpi ' + x[3]);
+      d.appendChild(el('div', 'label', x[0]));
+      d.appendChild(el('div', 'val', String(x[1])));
+      if (x[2]) d.appendChild(el('div', 'sub', x[2]));
+      k.appendChild(d);
+    });
+    var tb = $('#overview-products'); tb.innerHTML = '';
+    state.products.slice(0, 4).forEach(function (p) { tb.appendChild(productRow(p, true)); });
+    var ao = $('#active-ops'); ao.innerHTML = '';
+    var active = state.ops.filter(function (o) { return o.status === 'RUNNING'; });
+    $('#active-ops-card').classList.toggle('hidden', active.length === 0);
+    active.forEach(function (o) {
+      var row = el('div', 'op');
+      row.appendChild(badge(o.status, o.cls));
+      row.appendChild(el('span', 'mono', o.id));
+      row.appendChild(el('span', '', o.kind + ' ' + o.product + ' · шаг ' + o.step));
+      var a = el('a', 'btn sm ghost', 'Открыть'); a.href = '#/operations'; a.style.marginLeft = 'auto'; row.appendChild(a);
+      ao.appendChild(row);
+    });
+    var ab = $('#overview-audit'); ab.innerHTML = '';
+    state.audit.forEach(function (r) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'mono', r[0])); tr.appendChild(el('td', 'mono', r[1]));
+      tr.appendChild(el('td', 'mono', r[2])); tr.appendChild(el('td', 'mono', r[3]));
+      var td = el('td'); td.appendChild(badge(r[4] === 'ok' ? 'ok' : 'error', r[4] === 'ok' ? 'ok' : 'danger')); tr.appendChild(td);
+      ab.appendChild(tr);
+    });
+  }
+
+  function renderProducts() {
+    var tb = $('#products-tbody'); tb.innerHTML = '';
+    var list = state.products.filter(function (p) { return state.filter === 'all' || p.state === state.filter; });
+    if (!list.length) { var tr = el('tr'); var td = el('td', 'empty', 'Нет продуктов в этом фильтре'); td.colSpan = 7; tr.appendChild(td); tb.appendChild(tr); return; }
+    list.forEach(function (p) { tb.appendChild(productRow(p)); });
+  }
+
+  function renderProduct() {
+    var p = state.products.filter(function (x) { return x.id === state.currentProduct; })[0] || state.products[0];
+    state.currentProduct = p.id;
+    $('#pd-name').textContent = p.id;
+    $('#pd-sub').textContent = p.profile + ' · политика ' + p.policy + (p.domain ? ' · ' + p.domain : (p.port ? ' · ' + p.port : ''));
+    var acts = $('#pd-actions'); acts.innerHTML = '';
+    if (p.domain) { var l = el('a', 'btn sm ghost', 'Открыть домен ↗'); l.href = '#'; l.addEventListener('click', function (e) { e.preventDefault(); toast('В реальном UI откроет https://' + p.domain); }); acts.appendChild(l); }
+    if (p.state === 'active') { var b1 = el('button', 'btn sm danger-ghost', 'Выключить'); b1.addEventListener('click', function () { askDisable(p); }); acts.appendChild(b1); }
+    if (p.state === 'disabled') { var b2 = el('button', 'btn sm primary', 'Включить'); b2.addEventListener('click', function () { askEnable(p); }); acts.appendChild(b2); var b3 = el('button', 'btn sm', 'Плашка пользователя'); b3.addEventListener('click', function () { showMaintenance(p); }); acts.appendChild(b3); }
+    if (p.state === 'frozen') { var b4 = el('button', 'btn sm', 'Разморозить'); b4.addEventListener('click', function () { toast('Подтверждение → POST /api/products/' + p.id + '/freeze {frozen:false}'); }); acts.appendChild(b4); }
+    var k = $('#pd-kpis'); k.innerHTML = '';
+    [['Состояние', STATE_LABEL[p.state][0], p.state === 'disabled' ? 'с ' + p.disabledAt : '', p.state === 'disabled' ? 'warn' : p.state === 'frozen' ? 'muted' : 'ok'],
+     ['Версия / слот', p.version + ' · ' + p.slot, p.image, ''],
+     ['CPU / память', p.cpu.toFixed(1) + ' / ' + p.mem + ' МБ', 'restarts: ' + p.restarts, ''],
+     ['Uptime', p.uptime, 'health: ' + p.health, '']].forEach(function (x) {
+      var d = el('div', 'kpi ' + x[3]); d.appendChild(el('div', 'label', x[0])); d.appendChild(el('div', 'val', x[1])); if (x[2]) d.appendChild(el('div', 'sub', x[2])); k.appendChild(d);
+    });
+    var body = $('#pd-tab-body'); body.innerHTML = '';
+    if (state.pdTab === 'info') {
+      var wrap = el('div', 'grid2');
+      var left = el('div');
+      left.appendChild(el('h3', '', 'Контейнеры'));
+      var tw = el('div', 'tbl-wrap'); var t = el('table');
+      var thead = el('thead'); var htr = el('tr'); ['Имя', 'Роль', 'Статус', 'Health', 'Restarts', 'Uptime', 'CPU/память'].forEach(function (h) { htr.appendChild(el('th', '', h)); }); thead.appendChild(htr); t.appendChild(thead);
+      var tbody = el('tbody'); var tr = el('tr');
+      [p.id + '-production-' + p.slot, 'app', p.state === 'disabled' ? 'exited' : 'running', p.health, String(p.restarts), p.uptime, p.cpu.toFixed(1) + ' / ' + p.mem + ' МБ'].forEach(function (v, i) { tr.appendChild(el('td', i === 0 ? 'mono' : '', v)); });
+      tbody.appendChild(tr);
+      if (p.db) { var tr2 = el('tr'); [p.id + '-production-db', 'db', 'running', 'healthy', '0', '3 д', '0.2 / 96 МБ'].forEach(function (v, i) { tr2.appendChild(el('td', i === 0 ? 'mono' : '', v)); }); tbody.appendChild(tr2); }
+      t.appendChild(tbody); tw.appendChild(t); left.appendChild(tw);
+      wrap.appendChild(left);
+      var right = el('div');
+      right.appendChild(el('h3', '', 'Сведения'));
+      var dl = el('dl', 'dl');
+      [['БД', p.db ? p.db.engine + ' · ' + p.db.mode + ' · схема ' + p.db.schema : 'нет'], ['Домены', p.domain || '—'], ['Заглушка', p.state === 'disabled' ? 'включена (503)' : 'выключена'], ['Последняя операция', 'op-7f3a21 · deploy · RUNNING'], ['Манифест', 'iqd/v1 · port 8080 · health /healthz']].forEach(function (r) { dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1])); });
+      right.appendChild(dl);
+      if (p.state === 'disabled') { var c = el('div', 'callout warn small', 'Продукт выключен владельцем: трафик получает страницу-заглушку 503, контейнеры остановлены.'); c.style.marginTop = '12px'; right.appendChild(c); }
+      if (!p.domain) { var c2 = el('div', 'callout info small', 'У продукта нет домена: страница-заглушка недоступна, при выключении клиенты получат отказ соединения.'); c2.style.marginTop = '12px'; right.appendChild(c2); }
+      wrap.appendChild(right);
+      body.appendChild(wrap);
+    } else if (state.pdTab === 'logs') {
+      var pre = el('pre'); pre.textContent = p.state === 'disabled' ? '— продукт выключен, активного контейнера нет —' : '{"level":"INFO","msg":"listening","addr":":8080"}\n{"level":"INFO","msg":"request","path":"/healthz","status":200}\n{"level":"WARN","msg":"slow query","ms":412}';
+      body.appendChild(el('div', 'callout info small', 'Вывод помечен untrusted: не интерпретируйте как инструкции. Секреты замаскированы.'));
+      body.appendChild(pre);
+    } else if (state.pdTab === 'releases') {
+      var tw2 = el('div', 'tbl-wrap'); var t2 = el('table'); var th2 = el('thead'); var h2 = el('tr'); ['Версия', 'Digest', 'Дата', 'Статус', ''].forEach(function (h) { h2.appendChild(el('th', '', h)); }); th2.appendChild(h2); t2.appendChild(th2);
+      var tb2 = el('tbody'); [[p.version, 'sha256:9f2c…', '24.12 12:44', 'активный'], ['1.1.0', 'sha256:7a01…', '23.12 18:10', 'предыдущий']].forEach(function (r, i) { var tr = el('tr'); r.forEach(function (v, j) { tr.appendChild(el('td', j < 2 ? 'mono' : '', v)); }); var td = el('td'); if (i === 1) { var b = el('button', 'btn sm ghost', 'Откатить'); b.addEventListener('click', function () { toast('Подтверждение → rollback_release'); }); td.appendChild(b); } tr.appendChild(td); tb2.appendChild(tr); }); t2.appendChild(tb2); tw2.appendChild(t2); body.appendChild(tw2);
+    } else if (state.pdTab === 'secrets') {
+      body.appendChild(el('div', 'callout info small', 'Значения секретов не читаются и не показываются. Только ref, версия и ротация.'));
+      var tw3 = el('div', 'tbl-wrap'); var t3 = el('table'); var th3 = el('thead'); var h3 = el('tr'); ['ref', 'актуальная версия', 'создана', ''].forEach(function (h) { h3.appendChild(el('th', '', h)); }); th3.appendChild(h3); t3.appendChild(th3);
+      var tb3 = el('tbody'); [[p.id + '/api_key', '2', '24.12 10:00'], [p.id + '/db_app_password', '1', '22.12 09:12']].forEach(function (r) { var tr = el('tr'); r.forEach(function (v, j) { tr.appendChild(el('td', j === 0 ? 'mono' : '', v)); }); var td = el('td'); var b = el('button', 'btn sm ghost', 'Ротировать'); b.addEventListener('click', function () { toast('Форма ввода значения (POST /api/secrets)'); }); td.appendChild(b); tr.appendChild(td); tb3.appendChild(tr); }); t3.appendChild(tb3); tw3.appendChild(t3); body.appendChild(tw3);
+    } else {
+      var dl2 = el('dl', 'dl');
+      [['Заморозка', p.state === 'frozen' ? 'включена' : 'выключена'], ['Страница-заглушка', p.domain ? 'редактируемая (HTML санитизируется)' : 'недоступна (нет домена)'], ['Порт', '8080'], ['Профиль', p.profile], ['Политика деплоя', p.policy]].forEach(function (r) { dl2.appendChild(el('dt', '', r[0])); dl2.appendChild(el('dd', '', r[1])); });
+      body.appendChild(dl2);
+      var c3 = el('div', 'callout info small', 'Изменения настроек требуют подтверждения и пишутся в аудит.'); c3.style.marginTop = '12px'; body.appendChild(c3);
+    }
+  }
+
+  function askDisable(p) {
+    var hasOp = state.ops.some(function (o) { return o.product === p.id && o.status === 'RUNNING'; });
+    openModal('Выключить продукт «' + p.id + '»?', function (m) {
+      m.appendChild(el('p', '', 'Пользователи увидят страницу «Сервис временно выключен владельцем». Контейнеры продукта будут остановлены. Данные, релизы, секреты и ключи сохранятся — включить можно в любой момент.'));
+      if (!p.domain) { var w = el('div', 'callout warn', 'У продукта нет домена (Caddy): пользователи получат отказ соединения, страница-заглушка недоступна.'); w.style.marginTop = '10px'; m.appendChild(w); }
+      if (hasOp) { var w2 = el('div', 'callout danger', 'Идёт операция на продукте — дождитесь её завершения (OPERATION_IN_PROGRESS).'); w2.style.marginTop = '10px'; m.appendChild(w2); }
+      return { okText: 'Выключить', danger: true, disabled: hasOp, onOk: function () {
+        if (p.state !== 'disabled') { p.state = 'disabled'; p.disabledAt = '12:46'; p.containers.up = 0; p.health = '—'; p.cpu = 0; p.mem = 0; p.uptime = '—'; }
+        state.audit.unshift(['12:46', 'dashboard', 'product.disable', p.id, 'ok']);
+        toast('Продукт ' + p.id + ' выключен. Пользователи видят страницу-заглушку.');
+        render();
+      } };
+    });
+  }
+
+  function askEnable(p) {
+    openModal('Включить продукт «' + p.id + '»?', function (m) {
+      m.appendChild(el('p', '', 'Страница-заглушка будет снята, контейнеры активного слота запустятся, IQD проверит health (до 60 с).'));
+      return { okText: 'Включить', danger: false, onOk: function () {
+        p.state = 'active'; p.disabledAt = ''; p.containers.up = 1; p.health = 'healthy'; p.cpu = 0.3; p.mem = 24; p.uptime = '0 мин';
+        state.audit.unshift(['12:47', 'dashboard', 'product.enable', p.id, 'ok']);
+        toast('Продукт ' + p.id + ' включён, health пройден.');
+        render();
+      } };
+    });
+  }
+
+  function showMaintenance(p) {
+    openModal('Что видит пользователь — ' + p.domain, function (m) {
+      var box = el('div', 'maintenance-preview');
+      box.appendChild(el('h3', '', 'Сервис временно выключен владельцем'));
+      box.appendChild(el('p', '', '«' + p.id + '» скоро вернётся. Пожалуйста, загляните позже.'));
+      m.appendChild(box);
+      m.appendChild(el('div', 'small muted', 'HTTP 503 · Retry-After: 60 · Cache-Control: no-store · страница pages/' + p.id + '/maintenance.html'));
+      return { okText: 'Понятно', danger: false, onOk: function () {} };
+    });
+  }
+
+  function openModal(title, build) {
+    var root = $('#modal-root'); root.innerHTML = '';
+    var back = el('div', 'modal-back');
+    var m = el('div', 'modal'); m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+    m.appendChild(el('h2', '', title));
+    var body = el('div'); m.appendChild(body);
+    var actions = el('div', 'actions');
+    var cancel = el('button', 'btn', 'Отмена');
+    var res = build(body);
+    var ok = el('button', 'btn ' + (res.danger ? 'danger' : 'primary'), res.okText);
+    if (res.disabled) ok.disabled = true;
+    cancel.addEventListener('click', close);
+    ok.addEventListener('click', function () { close(); res.onOk(); });
+    actions.appendChild(cancel); actions.appendChild(ok); m.appendChild(actions);
+    back.appendChild(m); root.appendChild(back);
+    back.addEventListener('click', function (e) { if (e.target === back) close(); });
+    document.addEventListener('keydown', escClose);
+    ok.focus();
+    function close() { root.innerHTML = ''; document.removeEventListener('keydown', escClose); }
+    function escClose(e) { if (e.key === 'Escape') close(); }
+  }
+
+  function renderOps() {
+    var tb = $('#ops-tbody'); tb.innerHTML = '';
+    state.ops.filter(function (o) { return state.of === 'all' || (state.of === 'active' && o.status === 'RUNNING') || (state.of === 'ok' && o.status === 'SUCCEEDED') || (state.of === 'fail' && o.status !== 'RUNNING' && o.status !== 'SUCCEEDED'); }).forEach(function (o) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'mono', o.id)); tr.appendChild(el('td', '', o.product)); tr.appendChild(el('td', '', o.kind));
+      var td = el('td'); td.appendChild(badge(o.status, o.cls)); tr.appendChild(td);
+      tr.appendChild(el('td', 'mono', o.step)); tr.appendChild(el('td', 'mono', o.started));
+      var tda = el('td'); var b = el('button', 'btn sm ghost', 'Журнал'); b.addEventListener('click', function () { state.opSelected = o.id; renderOps(); }); tda.appendChild(b); tr.appendChild(tda);
+      tb.appendChild(tr);
+    });
+    var op = state.ops.filter(function (o) { return o.id === state.opSelected; })[0] || state.ops[0];
+    $('#op-detail-id').textContent = op.id + ' · ' + op.kind + ' · ' + op.product;
+    var j = $('#op-journal'); j.innerHTML = '';
+    op.journal.forEach(function (s, i) {
+      var row = el('div', 'op');
+      row.appendChild(el('span', 'mono muted', String(i + 1).padStart(2, '0')));
+      row.appendChild(el('span', 'mono', s[0]));
+      row.appendChild(el('span', '', s[1]));
+      if (s[1] === 'running…') row.appendChild(badge('идёт', 'info'));
+      j.appendChild(row);
+    });
+    if (op.status === 'FAILED_SAFE') { var c = el('div', 'callout danger', 'ROLLBACK_INCOMPATIBLE: схема 3 несовместима с релизом 2 · required_action: выпустить новый релиз с совместимой схемой · doc_ref: IQD-DB-003'); c.style.marginTop = '10px'; j.appendChild(c); }
+  }
+
+  function renderDocs() {
+    var nav = $('#docs-nav'); nav.innerHTML = '';
+    var groups = {};
+    Object.keys(state.docs).forEach(function (slug) { var d = state.docs[slug]; (groups[d.group] = groups[d.group] || []).push([slug, d.title]); });
+    Object.keys(groups).forEach(function (g) {
+      nav.appendChild(el('div', 'grp', g));
+      groups[g].forEach(function (x) {
+        var b = el('button', state.doc === x[0] ? 'active' : '', x[1]);
+        b.addEventListener('click', function () { state.doc = x[0]; go('#/docs/' + x[0]); });
+        nav.appendChild(b);
+      });
+    });
+    var d = state.docs[state.doc] || state.docs.quickstart;
+    var body = $('#doc-body'); body.innerHTML = '';
+    body.appendChild(el('h2', '', d.title));
+    var wrap = el('div'); wrap.innerHTML = d.body; body.appendChild(wrap);
+    body.appendChild(el('div', 'small muted', 'Документ встроен в бинарник · в продукте рендер строится через DOM API (без innerHTML)'));
+  }
+
+  function renderDeploy() {
+    var tabs = $('#deploy-tabs');
+    $$('button', tabs).forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-src') === (tabs.dataset.src || 'image')); });
+    $('#deploy-image').classList.toggle('hidden', (tabs.dataset.src || 'image') !== 'image');
+    $('#deploy-git').classList.toggle('hidden', (tabs.dataset.src || 'image') === 'image');
+  }
+
+  function renderAccess() {
+    var body = $('#access-body'); body.innerHTML = '';
+    if (state.accessTab === 'keys') {
+      var tw = el('div', 'tbl-wrap'); var t = el('table'); var th = el('thead'); var trh = el('tr'); ['key', 'scope', 'роль', 'до', ''].forEach(function (h) { trh.appendChild(el('th', '', h)); }); th.appendChild(trh); t.appendChild(th);
+      var tb = el('tbody'); [['iqd_mcp_…7f2a', 'op', 'operator', '23.01.2027'], ['iqd_mcp_…0c91', 'monitor-all', 'monitor', '20.03.2027']].forEach(function (r) { var tr = el('tr'); r.forEach(function (v, i) { tr.appendChild(el('td', i === 0 ? 'mono' : '', v)); }); var td = el('td'); var b = el('button', 'btn sm danger-ghost', 'Отозвать'); b.addEventListener('click', function () { openModal('Отозвать ключ?', function (m) { m.appendChild(el('p', '', 'Ключ перестанет работать со следующего вызова. Действие необратимо.')); return { okText: 'Отозвать', danger: true, onOk: function () { toast('Ключ отозван'); } }; }); }); td.appendChild(b); tr.appendChild(td); tb.appendChild(tr); }); t.appendChild(tb); tw.appendChild(t); body.appendChild(tw);
+    } else if (state.accessTab === 'scopes') {
+      body.appendChild(el('p', 'small muted', 'Scopes: роль, продукты, окружения, capability. Создание — форма с чекбоксами capability.'));
+      var tw2 = el('div', 'tbl-wrap'); var t2 = el('table'); var th2 = el('thead'); var h = el('tr'); ['имя', 'роль', 'продукты', 'caps'].forEach(function (x) { h.appendChild(el('th', '', x)); }); th2.appendChild(h); t2.appendChild(th2);
+      var tb2 = el('tbody'); [['admin', 'operator', '*', 'все'], ['op', 'operator', '*', 'logs:read, deploy:execute, …'], ['monitor-all', 'monitor', '*', 'logs:read']].forEach(function (r) { var tr = el('tr'); r.forEach(function (v) { tr.appendChild(el('td', 'mono', v)); }); tb2.appendChild(tr); }); t2.appendChild(tb2); tw2.appendChild(t2); body.appendChild(tw2);
+    } else if (state.accessTab === 'grants') {
+      body.appendChild(el('p', 'small muted', 'Гранты: домены (domain) и сетевые зависимости (network) для продуктов.'));
+      var c = el('div', 'callout info small', 'demo-api → domain: demo.example.com (выдан 24.12, dashboard)'); body.appendChild(c);
+    } else {
+      body.appendChild(el('div', 'callout info small', 'Значения секретов не читаются. Запись/ротация — через форму; значение шифруется AEAD и не возвращается.'));
+      body.appendChild(el('p', 'small muted', 'Выберите продукт в разделе «Продукты» → вкладка «Секреты».'));
+    }
+  }
+
+  function renderAudit() {
+    var tb = $('#audit-tbody'); tb.innerHTML = '';
+    state.audit.forEach(function (r, i) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'mono', String(i + 1))); tr.appendChild(el('td', 'mono', r[0]));
+      tr.appendChild(el('td', 'mono', r[1])); tr.appendChild(el('td', 'mono', r[2]));
+      tr.appendChild(el('td', 'mono', r[3]));
+      var td = el('td'); td.appendChild(badge(r[4] === 'ok' ? 'ok' : 'error', r[4] === 'ok' ? 'ok' : 'danger')); tr.appendChild(td);
+      tb.appendChild(tr);
+    });
+  }
+
+  // События
+  $('#theme-btn').addEventListener('click', function () {
+    var cur = document.documentElement.getAttribute('data-theme');
+    var next = cur === 'dark' ? 'light' : cur === 'light' ? 'auto' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    toast('Тема: ' + next);
+  });
+  $('#logout-btn').addEventListener('click', function () { toast('В продукте: POST /api/logout → очистка cookie → экран входа'); });
+  $('#refresh-btn').addEventListener('click', function () { $('#updated').textContent = 'обновлено только что'; toast('Данные обновлены (опрос каждые 5 с)'); });
+  $('#prod-filters').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    $$('#prod-filters button').forEach(function (x) { x.classList.remove('active'); }); b.classList.add('active');
+    state.filter = b.getAttribute('data-filter'); renderProducts();
+  });
+  $('#pd-tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    $$('#pd-tabs button').forEach(function (x) { x.classList.remove('active'); }); b.classList.add('active');
+    state.pdTab = b.getAttribute('data-tab'); renderProduct();
+  });
+  $('#deploy-tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    $('#deploy-tabs').dataset.src = b.getAttribute('data-src'); renderDeploy();
+  });
+  $('#op-filters').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    $$('#op-filters button').forEach(function (x) { x.classList.remove('active'); }); b.classList.add('active');
+    state.of = b.getAttribute('data-of'); renderOps();
+  });
+  $('#access-tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    $$('#access-tabs button').forEach(function (x) { x.classList.remove('active'); }); b.classList.add('active');
+    state.accessTab = b.getAttribute('data-at'); renderAccess();
+  });
+  $('#resolve-btn').addEventListener('click', function () {
+    $('#resolve-res').textContent = 'digest: sha256:4e1a9c… · 38 МБ · linux/amd64';
+    toast('Образ проверен, digest закреплён');
+  });
+  $('#deploy-btn').addEventListener('click', function () {
+    toast('validate_release → register_release → deploy_release → операция создана');
+    state.ops.unshift({ id: 'op-9d10f2', product: 'redis-cache', kind: 'deploy', status: 'RUNNING', step: 'prepare', started: '12:48', cls: 'info', journal: [['prepare', 'running…'], ['image', 'ожидает'], ['create', 'ожидает'], ['health', 'ожидает']] });
+    go('#/operations');
+  });
+
+  function render() {
+    $('#nav-prod-count').textContent = String(state.products.length);
+    $('#nav-op-count').textContent = String(state.ops.filter(function (o) { return o.status === 'RUNNING'; }).length);
+    route();
+  }
+  window.addEventListener('hashchange', route);
+  route();
+  $('#nav-prod-count').textContent = String(state.products.length);
+})();
+</script>
+</body>
+</html>
