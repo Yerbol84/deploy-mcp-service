@@ -25,6 +25,10 @@
 - Доступ к `/var/run/docker.sock` (root или группа docker).
 - Опционально: домен + Cloudflare-аккаунт (для стабильного адреса).
 
+**Windows-хост (нативный путь, `IQD-WIN-001…014`):** Windows 10 22H2 (19045+) или Windows 11,
+Docker Desktop с WSL2-бэкендом, доступ к `\\.\pipe\docker_engine` (группа `docker-users`;
+администратор в рантайме не нужен). Требования к ОС проверяет preflight `install.ps1`.
+
 ### Шаги (выполняйте по порядку, останавливайтесь при ошибке)
 
 ```sh
@@ -34,10 +38,36 @@ cd /opt/iqdeploy
 ```
 
 `run_local.sh up` сделает:
-- сборку образа `iqd:0.2.0`;
+- сборку образа `iqd:0.3.0`;
 - `iqd install`: секреты (pepper, master.key, admin.token — режим 0400), scopes `admin` и
   `monitor-all`, bootstrap-ключ (показывается **один раз** — сохраните), мастер публикации;
 - запуск `iqd-executor` + `iqd-serve`.
+
+### Шаги для Windows (PowerShell, одна команда)
+
+```powershell
+git clone <URL-репозитория> C:\iqdeploy; cd C:\iqdeploy
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1
+```
+
+`install.ps1` проверит ОС/Docker/WSL2, найдёт или соберёт `bin\iqd.exe` (существующая сборка →
+`go build` → GitHub Release), затем вызовет `.\run_local.ps1 up`: `iqd.exe install` (ответ `[3]`
+мастеру публикации — локально; edge включается позже), регистрация Scheduled Tasks
+`IQD Executor`/`IQD Serve` (At log on, RunLevel Limited), ожидание `/healthz` → `status: ok`.
+Единственное повышение прав — добавление в `docker-users`, если Docker Desktop не сделал этого
+сам (после — перелогин). Данные: `%LOCALAPPDATA%\IQDeployMCP` (`-DataDir` / `IQD_DATA_DIR`).
+
+```powershell
+.\run_local.ps1 status                 # задачи + healthz
+.\run_local.ps1 logs                   # хвост logs\executor.log и logs\serve.log
+.\run_local.ps1 key                    # scope op + ключ (печатается один раз)
+.\run_local.ps1 exec cli edge quick    # edge и любые команды CLI в окружении узла
+.\run_local.ps1 down                   # стоп + снятие задач (данные сохраняются)
+.\run_local.ps1 uninstall [-Force]     # задачи, контейнеры/сети/тома IQD, данные, бинарник
+```
+
+На Windows `network.host` не поддержан (`UNSUPPORTED_ON_PLATFORM`, `IQD-WIN-011`); всё
+остальное — bridge-сети, bundled PostgreSQL, Caddy, cloudflared — работает так же, как на Linux.
 
 ### Мастер публикации (интерактивно, stdin)
 ```
@@ -79,6 +109,11 @@ docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd \
 docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd key-create --scope op
 # ключ печатается один раз
 ```
+
+**Windows (native):** `.\run_local.ps1 key` (scope `op`, роль `operator`, caps по умолчанию) или
+`.\run_local.ps1 exec cli scope-create …` / `exec cli key-create --scope op`. Токен дашборда —
+`%LOCALAPPDATA%\IQDeployMCP\secrets\admin.token` (protected DACL, только текущий пользователь/
+SYSTEM/Администраторы).
 
 **Политика TTL (IQD-KEY-003):** operator — 30 дней (макс 90), monitor — 90 (макс 180).
 
@@ -168,6 +203,7 @@ curl ... -H 'Mcp-Name: get_capabilities' -d '{"jsonrpc":"2.0","id":1,"method":"t
 | `ROLLBACK_INCOMPATIBLE` | откат невозможен (несовместимая схема) — нужен новый релиз |
 | `IDEMPOTENCY_CONFLICT` | содержимое изменилось при том же ключе — новый ключ |
 | `SECRET_MISSING` | секрет не задан или отозван |
+| `UNSUPPORTED_ON_PLATFORM` | на Windows 0.3.0 манифест использует `network.host` (`IQD-WIN-011`) — нужен bridge-релиз |
 | `NOT_FOUND` | объект не принадлежит scope (не раскрывать) |
 
 ## 8. Внешний доступ / edge
@@ -201,11 +237,15 @@ Scopes (capability-чекбоксы), Аудит.
 
 ## 11. Если что-то сломалось
 
-- `docker compose logs -f` (или `./run_local.sh logs`).
+- Linux: `docker compose logs -f` (или `./run_local.sh logs`).
+- Windows: `.\run_local.ps1 logs` и `.\run_local.ps1 status` (задачи + healthz); `docker info`
+  должен отвечать от текущего пользователя (иначе — группа `docker-users` и перелогин);
+  после перезагрузки Docker Desktop должен стартовать при входе в систему (`IQD-WIN-007`).
 - `iqd doctor` (если доступен) — проверки DNS/`/mcp`/Host.
 - Зависшая операция: `iqd cli op-resolve <operation_id> --note "..."`.
 - Заморозка продукта: `iqd cli product-freeze <product_id> --on=false`.
-- Полный сброс полигона: `./run_local.sh down && docker volume rm iqdeploymcp-data && ./run_local.sh up`.
+- Полный сброс полигона: Linux — `./run_local.sh down && docker volume rm iqdeploymcp-data && ./run_local.sh up`;
+  Windows — `.\run_local.ps1 uninstall -Force` (или `down` + повторный `up`).
 
 ## 12. Разработка самого IQDeployMCP (если вы меняете код)
 
@@ -216,7 +256,8 @@ Scopes (capability-чекбоксы), Аудит.
    и остановитесь.
 5. Порядок шагов выкладки меняйте сначала в `spec/state_model.py`.
 6. Перед сдачей: `make ci` (`gofmt`, `vet`, `go test ./...`, `python3 tools/lint_canon.py`,
-   `python3 spec/state_model.py`, `python3 tools/check_schemas.py`).
+   `python3 spec/state_model.py`, `python3 tools/check_schemas.py`); на Windows —
+   `scripts\windows\ci.ps1`; кросс-сборка — `make build-windows` (`IQD-WIN-014`).
 7. Версии библиотек и спецификаций проверяйте по первоисточникам на момент реализации.
 8. Не коммитьте `var/`, `secrets/`, `*.sqlite*`, `*.key`, `*.token`, `.env*`.
 

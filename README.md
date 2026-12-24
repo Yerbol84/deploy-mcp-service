@@ -4,8 +4,12 @@
 MCP-эндпоинт наружу (`https://<host>/mcp`) и даёт агенту возможность деплоить продукты через
 Docker — без SSH, без ручной рутины.
 
-- **Ставится одной командой** (`docker compose up`), задаёт пару вопросов про публикацию
-  (Cloudflare-домен или временный `*.trycloudflare.com`), печатает адрес MCP и ключ.
+- **Ставится одной командой** (`./run_local.sh up` на Linux или `scripts\windows\install.ps1`
+  на Windows), задаёт пару вопросов про публикацию (Cloudflare-домен или временный
+  `*.trycloudflare.com`), печатает адрес MCP и ключ.
+- **Две платформы хоста:** Linux (compose, unix-сокеты) и Windows (нативные `iqd.exe` +
+  Docker Desktop/WSL2, named pipes, NTFS ACL; `IQD-WIN-001…014`). Продукты в обоих случаях —
+  Linux-контейнеры.
 - **Владелец входит в дашборд**, создаёт scope и ключ с ограничениями (полный доступ / только
   мониторинг / конкретный продукт). Без ключа MCP-**доступ** закрыт: `/mcp` всегда отвечает
   `401 JSON`, никогда HTML и никогда redirect.
@@ -32,6 +36,58 @@ curl http://127.0.0.1:18880/healthz
 
 `up` собирает образ, прогоняет `iqd install` (idempotent) и поднимает `iqd-executor` + `iqd-serve`.
 Bootstrap-ключ печатается один раз — сохраните его.
+
+## Быстрый старт (Windows, нативно)
+
+Поддерживается Windows 10 22H2 (build 19045+) и Windows 11 с Docker Desktop (WSL2-бэкенд);
+права администратора в рантайме не нужны, TCP-эндпоинт Docker не используется (`IQD-WIN-001…003`).
+
+```powershell
+# 1) одна команда: preflight, получение/сборка iqd.exe, install, Scheduled Tasks, healthz
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1
+# 2) healthz и дашборд (вход — токен из secrets\admin.token)
+Invoke-RestMethod http://127.0.0.1:18880/healthz
+.\run_local.ps1 status
+# 3) ключ MCP (показывается один раз)
+.\run_local.ps1 key
+```
+
+Что происходит: `iqd.exe serve` (HTTP `127.0.0.1:18880`) и `iqd.exe executor` работают
+нативными процессами от текущего пользователя; IPC — named pipe
+`\\.\pipe\iqd-executor-<hash>` с protected DACL; Docker Engine API — штатный pipe
+`\\.\pipe\docker_engine`; данные — `%LOCALAPPDATA%\IQDeployMCP` (переопределяется
+`-DataDir` / `IQD_DATA_DIR` / `--data`); секреты — protected DACL (эквивалент `0400`).
+Автозапуск — Scheduled Tasks `IQD Executor` и `IQD Serve` (At log on, RunLevel Limited).
+
+```powershell
+.\run_local.ps1 up | down | status | logs | key [scope] [role] [products] [caps]
+.\run_local.ps1 exec cli edge quick          # edge и остальные команды CLI — в окружении узла
+.\run_local.ps1 uninstall [-Force]           # задачи, контейнеры/сети/тома IQD, данные, бинарник
+```
+
+- Если Docker Desktop не запущен, `up` стартует его и ждёт до 180 с; `executor` при старте
+  ждёт готовности Docker до 120 с (`IQD_WAIT_DOCKER=1`).
+- Если аккаунт не в группе `docker-users`, скрипт один раз запросит UAC для добавления и
+  попросит перелогиниться — это единственное повышение прав (`IQD-WIN-008`).
+- `network.host` на Windows в 0.3.0 не поддерживается: `validate_release`/`register_release`
+  вернут `UNSUPPORTED_ON_PLATFORM`, `get_capabilities.platform.host_network=false`
+  (`IQD-WIN-011`). Bridge-продукты, bundled PostgreSQL, Caddy и cloudflared работают.
+- Требование к автозапуску после перезагрузки: в Docker Desktop включено
+  «Start Docker Desktop when you sign in»; `up` проверяет настройку и предупреждает.
+- Сборка без установки: `make build-windows` → `bin\iqd.exe`; локальный CI:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\ci.ps1`.
+
+### Windows: диагностика
+
+| Симптом | Что проверить |
+|---|---|
+| `docker info` → access denied | аккаунт не в `docker-users`: `.\run_local.ps1 up` предложит добавить (UAC), затем перелогиньтесь |
+| `status`: `healthz unavailable` | `.\run_local.ps1 logs`; задачи `IQD Executor`/`IQD Serve` в Task Scheduler; порт `-Port` |
+| `executor` не поднялся после перезагрузки | Docker Desktop не стартует при входе — включите «Start Docker Desktop when you sign in» |
+| `UNSUPPORTED_ON_PLATFORM` в `validate_release` | манифест использует `network.host` — на Windows 0.3.0 он не поддержан, нужен bridge-релиз |
+| `iqd.exe not found` | `make build-windows` или `scripts\windows\install.ps1`; либо `-Binary <path>` |
+
+Полное удаление: `.\run_local.ps1 uninstall` (с подтверждением) или `-Force`.
 
 ### Публикация наружу
 
@@ -106,8 +162,27 @@ MCP-клиент (агент) ──HTTPS──► cloudflared (iqd-cloudflared)
 - `internal/secrets` — XChaCha20-Poly1305, AAD `ref|version`, мастер-ключ в файле 0400.
 - `internal/auth` — scopes, ключи (HMAC+pepper), закрытый список capability.
 - `internal/edge` — драйверы публикации: quick tunnel и named tunnel Cloudflare (API v4).
+- `internal/platform` — единственное место различий ОС: unix-сокеты/`0400`/`Statfs` на Linux,
+  named pipes/NTFS DACL/`GetDiskFreeSpaceEx`/`file:///` DSN на Windows (build tags).
 - `internal/web` — встроенный дашборд (HTML/CSS/JS, CSP `default-src 'self'`).
 - `cmd/iqd` — роли `serve`, `executor`, `cli`, `install`.
+
+### Windows-вариант архитектуры
+
+```
+MCP-агент ──HTTPS──► cloudflared (bridge, http://host.docker.internal:18880)
+                          │
+                    iqd.exe serve (native, 127.0.0.1:18880)
+                          │ \\.\pipe\iqd-executor-<hash>  DACL: user+SYSTEM+Admins
+                    iqd.exe executor (native, обычный пользователь)
+                          │ \\.\pipe\docker_engine
+                    Docker Desktop (WSL2 VM): продукты, Caddy, cloudflared, PostgreSQL
+```
+
+На Windows health-probe продукта идёт на published-порт `127.0.0.1:<port>`, а при его
+отсутствии — через разовый probe-контейнер в edge-сети (`IQD-WIN-013`); edge-дефолты —
+сеть `bridge`, serve `http://host.docker.internal:18880`, токен named tunnel передаётся
+через env `TUNNEL_TOKEN` (`IQD-WIN-012`).
 
 ## Host network (Work 013, IQD-NET-006)
 
@@ -140,11 +215,17 @@ iqd cli edge caddy on|off|status
 ## Разработка
 
 ```sh
-make ci        # gofmt + vet + go test ./... + канон-проверки
-make verify    # линтер канона, state_model, check_schemas (python3)
-make test      # go test ./...
-make image     # docker build
+make ci            # gofmt + vet + go test ./... + канон-проверки
+make verify        # линтер канона, state_model, check_schemas (python3)
+make test          # go test ./...
+make build-windows # кросс-сборка bin/iqd.exe (GOOS=windows, CGO_ENABLED=0)
+make image         # docker build
 ```
+
+На Windows локальный эквивалент: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\ci.ps1`
+(gofmt, vet, `go test ./...` включая windows-тесты, сборка, синтаксис PowerShell, канон при наличии Python).
+В CI добавлен отдельный job `windows` (`windows-latest`) и cross-build `GOOS=windows` в Linux-job
+(`IQD-WIN-014`).
 
 Канон продукта (правила IQD-…, схема ledger, модель состояний) лежит в `canon/`, `schemas/`,
 `spec/` и не изменяется кодом. История решений — `work/001-analysis-and-plan/adr/`,
@@ -152,8 +233,12 @@ make image     # docker build
 
 ## Безопасность
 
-- Секреты (pepper, master.key, admin.token, токен туннеля) — файлы `0400` в `secrets/`,
+- Секреты (pepper, master.key, admin.token, токен туннеля) — файлы `0400` в `secrets/`
+  на Linux и protected DACL (текущий пользователь, SYSTEM, Администраторы) на Windows;
   не в Git, не в логах, не в argv.
+- Межпроцессный канал `serve`↔`executor` — unix-socket `0600` на Linux и named pipe с
+  protected DACL на Windows; Docker API — только локальный unix-socket / named pipe
+  `\\.\pipe\docker_engine`, без неаутентифицированного TCP (`IQD-WIN-003/004`).
 - Значения секретов продукта — только AEAD в ledger; в env контейнера — на старте; в логах
   маскируются; в аудит попадают только `ref` и версия.
 - Аудит append-only (триггеры ledger) с hash-chain; ни один инструмент не принимает гранты

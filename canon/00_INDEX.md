@@ -16,6 +16,7 @@
 | 10_EXTENSIBILITY | Actions, профили, драйверы | EXT |
 | 11_OPERATIONS_AND_DR | Узел, бэкапы, восстановление, инциденты | OPS |
 | 12_IMPLEMENTATION_PLAN_AND_TESTS | Этапы и приёмка | TST |
+| 13_WINDOWS_PLATFORM | Windows-хост: нативные процессы, named pipe, ACL, автозапуск, edge/probe | WIN |
 
 Машиночитаемое: `schemas/aq-deploy-v1.schema.json`, `schemas/ledger.sql`, `spec/state_model.py`, `deploy/Caddyfile.example`.
 

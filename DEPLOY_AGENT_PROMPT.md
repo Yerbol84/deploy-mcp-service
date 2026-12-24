@@ -12,6 +12,8 @@
 
 ВХОДНЫЕ ДАННЫЕ
 - Сервер: <IP/хост>, доступ по SSH под пользователем <user> (или ты уже в терминале сервера).
+  Платформа: Linux (обычный путь) или Windows 10 22H2+/11 с Docker Desktop (WSL2) — тогда
+  работай в PowerShell по ветке "WINDOWS" ниже.
 - Репозиторий: <URL git-репозитория IQDeployMCP> (ветка <main>).
 - Публикация наружу: ВАРИАНТ A (свой домен): зона Cloudflare <example.com>, поддомен
   <deploy-management>, API-токен Cloudflare спроси у меня в терминале (скрытый ввод) с правами
@@ -31,26 +33,42 @@
    деплоя бери новый ключ.
 
 ШАГ 1. ПОДГОТОВКА СЕРВЕРА
-- Проверь: Linux, docker + docker compose, git, curl, доступ к /var/run/docker.sock.
-- Если чего-то нет: установи docker (официальный репозиторий) и compose-плагин, добавь
+- Linux: проверь Linux, docker + docker compose, git, curl, доступ к /var/run/docker.sock.
+  Если чего-то нет: установи docker (официальный репозиторий) и compose-плагин, добавь
   пользователя в группу docker, перезайди. Ничего другого на сервер не ставь.
-- Каталог: /opt/iqdeploy.
+  Каталог: /opt/iqdeploy.
+- WINDOWS: проверь Windows 10 22H2 (19045+) или Windows 11, Docker Desktop с WSL2-бэкендом,
+  `docker info` от текущего пользователя, доступ к `\\.\pipe\docker_engine` (группа
+  docker-users). Права администратора в рантайме не нужны; TCP-эндпоинт Docker не настраивай.
+  Если `docker info` не работает, а Docker Desktop установлен — его запустит `run_local.ps1 up`.
+  Каталог: C:\iqdeploy.
 
 ШАГ 2. УСТАНОВКА
-cd /opt && git clone <URL> iqdeploy && cd iqdeploy
-Прочитай README.md и AGENTS.md (там регламент оператора).
-Запусти: ./run_local.sh up
-На вопросе мастера публикации выбери:
-- при ВАРИАНТЕ A: [1], зона <example.com>, поддомен <deploy-management>, затем введи
-  Cloudflare API-токен (скрытый ввод; я дам его в терминале).
-- при ВАРИАНТЕ B: [2] (quick tunnel).
-Дождись "готово: http://127.0.0.1:18880/".
-Проверь: curl -fsS http://127.0.0.1:18880/healthz  и  docker ps | grep iqd.
+Linux:
+  cd /opt && git clone <URL> iqdeploy && cd iqdeploy
+  Прочитай README.md и AGENTS.md (там регламент оператора).
+  Запусти: ./run_local.sh up
+  На вопросе мастера публикации выбери:
+  - при ВАРИАНТЕ A: [1], зона <example.com>, поддомен <deploy-management>, затем введи
+    Cloudflare API-токен (скрытый ввод; я дам его в терминале).
+  - при ВАРИАНТЕ B: [2] (quick tunnel).
+  Дождись "готово: http://127.0.0.1:18880/".
+  Проверь: curl -fsS http://127.0.0.1:18880/healthz  и  docker ps | grep iqd.
+WINDOWS (PowerShell, одна команда):
+  cd C:\ && git clone <URL> iqdeploy && cd iqdeploy
+  Прочитай README.md и AGENTS.md (раздел Windows).
+  Запусти: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install.ps1
+  (preflight ОС/Docker/WSL2, получение/сборка iqd.exe, iqd install с ответом [3] — локально,
+  регистрация Scheduled Tasks IQD Executor/IQD Serve, ожидание healthz).
+  Если скрипт попросит добавить аккаунт в docker-users — это единственное повышение прав:
+  разреши UAC, затем перелогинься и повтори запуск.
+  Проверь: Invoke-RestMethod http://127.0.0.1:18880/healthz  и  .\run_local.ps1 status
+  (ожидается status: ok; edge включается позже: .\run_local.ps1 exec cli edge quick|cloudflare).
 
 ШАГ 3. ВЫДАЙ МНЕ ЧТО СДЕЛАТЬ В ДАШБОРДЕ
 - Открой дашборд (локально http://127.0.0.1:18880/ или внешний адрес из вывода edge).
 - Войди токеном из: docker exec iqd-executor cat /var/lib/iqd/secrets/admin.token
-  (или IQD_ADMIN_TOKEN).
+  (Linux) или %LOCALAPPDATA%\IQDeployMCP\secrets\admin.token (Windows) (или IQD_ADMIN_TOKEN).
 - Создай scope для меня: role=operator, products=["*"], capability:
   logs:read, deploy:execute, deploy:rollback, release:register, secret:write, db:migrate.
 - Создай ключ: срок 30 дней. Скопируй iqd_mcp_operator_... и пришли мне его в терминале,
@@ -59,12 +77,20 @@ cd /opt && git clone <URL> iqdeploy && cd iqdeploy
 
 ШАГ 4. ПРОВЕРКА СНАРУЖИ
 - Узнай внешний URL: docker exec iqd-executor /usr/local/bin/iqd cli --data /var/lib/iqd edge status
+  (Windows: .\run_local.ps1 exec cli edge status).
 - Проверь без ключа: curl -s -o /dev/null -w '%{http_code} %{content_type}\n' -X POST https://<адрес>/mcp -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   Ожидается: 401 application/json, БЕЗ Location и без HTML.
 - С ключом (ключ из шага 3, подставь только в своей команде): POST /mcp с заголовками
   Authorization: Bearer <ключ>, Mcp-Method: tools/call, Mcp-Name: get_capabilities и телом
   {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_capabilities","arguments":{}}}
   Ожидается 200 и JSON с возможностями узла.
+  На Windows проверь в ответе platform.os="windows" и platform.host_network=false.
+
+ВАЖНО ПРО ПЛАТФОРМУ: оболочка (SSH/PowerShell) нужна только для установки и первичной
+выдачи ключа. Дальше весь деплой — только MCP-вызовами: create_product → set_secret →
+validate_release → register_release → deploy_release → get_operation до SUCCEEDED; откат —
+rollback_release. На Windows 0.3.0 манифесты с network.host не принимаются
+(UNSUPPORTED_ON_PLATFORM) — используй bridge-сети.
 
 ШАГ 5. ИСПОЛЬЗОВАНИЕ: ДЕПЛОЙ ПРОДУКТА
 Мне нужно выложить продукт <product_id> (образ в реестре: <image@sha256:...>).
@@ -97,8 +123,9 @@ cd /opt && git clone <URL> iqdeploy && cd iqdeploy
 
 | Файл | Зачем |
 |---|---|
-| `README.md` | обзор, быстрый старт, публикация, ключи |
-| `AGENTS.md` | регламент оператора: установка, ключи, MCP, деплой, ошибки, edge |
+| `README.md` | обзор, быстрый старт (Linux и Windows), публикация, ключи |
+| `AGENTS.md` | регламент оператора: установка (Linux/Windows), ключи, MCP, деплой, ошибки, edge |
+| `canon/13_WINDOWS_PLATFORM.md` | Windows-хост: named pipes, ACL, автозапуск, гейт host-network |
 | `canon/06_MCP_TOOLS_AND_AGENT_PROTOCOL.md` | протокол MCP и инструменты |
 | `canon/07_SECURITY_KEYS_AND_AUDIT.md` | ключи, секреты, аудит |
 | `canon/03_APP_TYPES_AND_MANIFEST.md` | поля манифеста релиза |
