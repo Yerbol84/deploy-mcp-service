@@ -16,7 +16,7 @@ state/
 *.key
 *.token
 *.pem
-secrets/
+/secrets/
 !secrets/.gitkeep
 
 # локальные заметки
